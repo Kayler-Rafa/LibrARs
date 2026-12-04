@@ -19,7 +19,7 @@ interface GestureRecorderProps {
 const MIN_SAMPLES      = 10
 const MAX_SAMPLES      = 150
 const SAMPLE_INTERVAL_MS = 100
-const REP_META         = 5      // Item 1: meta de repetições por gesto por participante
+const REP_META         = 3      // meta de repetições por gesto por participante (era 5 na spec; reduzida para a coleta)
 const HAND_RATIO_MIN   = 0.8    // rejeita gravação com mão detectada em menos de 80% dos quadros
 
 const ALPHABET    = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')
@@ -239,289 +239,279 @@ export function GestureRecorder({ landmarks, isHandDetected, handedness, pose = 
 
   const selectQuick = (label: string) => { if (!isRecording) setName(label) }
 
+  const trimmedName = name.trim()
   const progress = Math.min((sampleCount / 40) * 100, 100)
   // Item 4: sem aceite do termo, a gravação fica bloqueada (o servidor também recusa)
-  const canRecord = hasConsent && name.trim().length > 0 && isHandDetected && !isRecording
+  const canRecord = hasConsent && trimmedName.length > 0 && isHandDetected && !isRecording
   const canSave   = hasConsent && !isRecording && sampleCount >= MIN_SAMPLES && feedback !== 'saving'
+  const qualityOk = !!quality && quality.coverage >= HAND_RATIO_MIN && quality.poseRatio >= POSE_RATIO_MIN
+
+  // ── Linha de status da barra de ações: uma mensagem por vez, a mais importante ──
+  type Tone = 'neutral' | 'ok' | 'warn' | 'error' | 'rec'
+  const status: { tone: Tone; text: string } = (() => {
+    if (isRecording)
+      return {
+        tone: 'rec',
+        text: sampleCount >= MAX_SAMPLES
+          ? 'Máximo atingido — toque em Parar'
+          : `Gravando ${trimmedName} · ${sampleCount} quadros`,
+      }
+    if (feedback === 'saving') return { tone: 'neutral', text: 'Enviando para o servidor…' }
+    if (feedback === 'saved')
+      return {
+        tone: 'ok',
+        text: repCount >= REP_META
+          ? `✓ Salvo! Meta de ${REP_META} repetições atingida — escolha outro gesto ou grave mais.`
+          : `✓ Salvo! Faça a repetição ${repCount + 1} de ${REP_META}.`,
+      }
+    if (feedback === 'error') return { tone: 'error', text: rejectReason ?? `Mínimo de ${MIN_SAMPLES} quadros.` }
+    if (feedback === 'sync-error') return { tone: 'error', text: '⚠️ Falhou ao enviar ao servidor. Verifique a conexão e salve de novo.' }
+    if (!hasConsent) return { tone: 'warn', text: 'Aceite o termo abaixo para liberar a gravação' }
+    if (!trimmedName) return { tone: 'neutral', text: 'Escolha um gesto abaixo' }
+    if (quality)
+      return qualityOk
+        ? { tone: 'ok', text: '✓ Boa gravação — toque em Salvar' }
+        : { tone: 'warn', text: '⚠️ Qualidade baixa — veja os detalhes abaixo e regrave' }
+    if (!isHandDetected) return { tone: 'warn', text: '✋ Mostre a mão na câmera' }
+    if (pose && !pose.ok) return { tone: 'warn', text: '🧍 Enquadre rosto e ombros' }
+    return { tone: 'neutral', text: 'Tudo pronto — toque em Gravar e faça o sinal' }
+  })()
+
+  const toneClass: Record<Tone, string> = {
+    neutral: 'text-gray-600',
+    ok: 'text-green-700',
+    warn: 'text-amber-700',
+    error: 'text-red-600',
+    rec: 'text-red-600 font-semibold',
+  }
 
   return (
-    <div className="bg-white rounded-xl border border-gray-200 p-5 flex flex-col gap-4">
-      <h2 className="font-semibold text-gray-800 text-base">Gravar Novo Gesto</h2>
+    <>
+      {/* ── Barra de ações ────────────────────────────────────────────────────
+          No celular fica fixa no rodapé, para os botões e o aviso ficarem à mão
+          enquanto a pessoa olha a câmera. No computador vira um cartão normal. */}
+      <div
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-gray-200 bg-white/95 backdrop-blur-sm shadow-[0_-4px_16px_rgba(0,0,0,0.08)] px-4 pt-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:static md:z-auto md:rounded-xl md:border md:shadow-none md:bg-white md:p-4"
+        aria-label="Controles de gravação"
+      >
+        <div className="max-w-2xl mx-auto flex flex-col gap-2">
+          <div className="flex items-start justify-between gap-3 min-h-[1.25rem]">
+            <p className={`text-xs sm:text-sm leading-snug ${toneClass[status.tone]}`} role="status" aria-live="polite">
+              {status.tone === 'rec' && (
+                <span className="inline-block w-2 h-2 rounded-full bg-red-500 animate-pulse mr-1.5 align-middle" />
+              )}
+              {status.text}
+            </p>
 
-      {/* Seleção rápida */}
-      <div>
-        <div className="flex gap-1 mb-2 bg-gray-100 p-1 rounded-lg">
-          {(['alphabet', 'signs'] as const).map(tab => (
-            <button
-              key={tab}
-              onClick={() => setQuickTab(tab)}
-              className={`flex-1 py-1.5 text-xs font-semibold rounded-md transition-colors ${
-                quickTab === tab ? 'bg-white shadow text-[#1B3A6B]' : 'text-gray-500'
-              }`}
-            >
-              {tab === 'alphabet' ? 'Alfabeto (A–Z)' : 'Sinais comuns'}
-            </button>
-          ))}
-        </div>
-
-        {quickTab === 'alphabet' ? (
-          <div className="flex flex-wrap gap-1.5">
-            {ALPHABET.map(letter => (
-              <button
-                key={letter}
-                onClick={() => selectQuick(letter)}
-                disabled={isRecording}
-                className={`w-8 h-8 rounded-lg text-xs font-bold border transition-colors disabled:opacity-40 ${
-                  name === letter
-                    ? 'bg-[#2E75B6] text-white border-[#2E75B6]'
-                    : 'bg-gray-50 text-gray-700 border-gray-200 hover:border-[#2E75B6] hover:text-[#2E75B6]'
-                }`}
-              >
-                {letter}
-              </button>
-            ))}
-          </div>
-        ) : (
-          <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
-            {COMMON_SIGNS.map(sign => (
-              <button
-                key={sign}
-                onClick={() => selectQuick(sign)}
-                disabled={isRecording}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-40 ${
-                  name === sign
-                    ? 'bg-[#2E75B6] text-white border-[#2E75B6]'
-                    : 'bg-gray-50 text-gray-700 border-gray-200 hover:border-[#2E75B6] hover:text-[#2E75B6]'
-                }`}
-              >
-                {sign}
-              </button>
-            ))}
-          </div>
-        )}
-        <p className="text-xs text-gray-400 mt-1.5">Clique para selecionar ou digite abaixo</p>
-      </div>
-
-      {/* Nome manual */}
-      <div>
-        <label htmlFor="gesture-name" className="block text-sm font-medium text-gray-700 mb-1.5">
-          Nome do gesto
-        </label>
-        <input
-          id="gesture-name"
-          type="text"
-          value={name}
-          onChange={e => setName(e.target.value.toUpperCase())}
-          onKeyDown={e => e.key === 'Enter' && canRecord && startRecording()}
-          placeholder="Selecione acima ou digite…"
-          disabled={isRecording}
-          maxLength={30}
-          className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-50 uppercase placeholder:normal-case"
-          aria-label="Nome do gesto a gravar"
-        />
-      </div>
-
-      {/* Contador de repetições (Item 1) */}
-      {name.trim() && (
-        <div className="flex items-center justify-between bg-blue-50 border border-blue-100 rounded-lg px-3 py-2">
-          <span className="text-sm font-medium text-[#1B3A6B]">
-            Repetições de <strong>{name.trim()}</strong>: {repCount}/{REP_META}
-          </span>
-          <div className="flex gap-1">
-            {Array.from({ length: REP_META }).map((_, i) => (
-              <span
-                key={i}
-                className={`w-2.5 h-2.5 rounded-full ${i < repCount ? 'bg-[#2E75B6]' : 'bg-gray-200'}`}
-              />
-            ))}
-          </div>
-        </div>
-      )}
-      {name.trim() && repCount >= REP_META && (
-        <p className="text-xs text-green-700 -mt-2">✓ Meta de {REP_META} repetições atingida. Você pode gravar mais ou passar para outro gesto.</p>
-      )}
-
-      {/* Consentimento (Item 4): bloqueia a gravação até o aceite */}
-      {!hasConsent && (
-        <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex flex-col gap-3">
-          <p className="text-sm font-semibold text-[#1B3A6B]">Antes de gravar, precisamos do seu aceite</p>
-          <label className="flex items-start gap-3 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={consentChecked}
-              onChange={e => setConsentChecked(e.target.checked)}
-              className="mt-0.5 w-5 h-5 shrink-0 accent-[#2E75B6]"
-            />
-            <span className="text-sm text-gray-700">
-              {CONSENT_LABEL}.{' '}
-              <a href="/termo" target="_blank" rel="noopener noreferrer" className="text-[#2E75B6] underline font-medium">
-                Ler o termo
-              </a>
-            </span>
-          </label>
-          {consentError && <p className="text-xs text-red-600">{consentError}</p>}
-          <button
-            onClick={acceptConsent}
-            disabled={!consentChecked || consentSaving}
-            className="bg-[#2E75B6] text-white rounded-lg py-2 text-sm font-semibold hover:bg-[#1B3A6B] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-          >
-            {consentSaving ? 'Registrando…' : 'Confirmar e liberar a gravação'}
-          </button>
-        </div>
-      )}
-
-      {/* Aviso: rosto e ombros fora do quadro (Item 2) */}
-      {hasConsent && pose && !pose.ok && (
-        <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-          🧍 Enquadre rosto e ombros — a gravação só é salva com eles visíveis
-        </p>
-      )}
-
-      {/* Aviso: sem mão */}
-      {!isHandDetected && !isRecording && (
-        <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-          ✋ Mostre sua mão na câmera antes de gravar
-        </p>
-      )}
-
-      {/* Status de gravação */}
-      {isRecording && (
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse" />
-              <span className="text-sm font-medium text-red-700">Gravando — <strong>{name}</strong></span>
-            </div>
-            <span className="text-sm font-mono text-gray-600">{sampleCount} / {MAX_SAMPLES}</span>
-          </div>
-          <div className="w-full h-2 bg-gray-200 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-red-500 transition-all duration-100"
-              style={{ width: `${progress}%` }}
-              role="progressbar"
-              aria-valuenow={sampleCount}
-              aria-valuemax={40}
-            />
-          </div>
-          <p className="text-xs text-gray-400 text-center">
-            {sampleCount < 40
-              ? `${40 - sampleCount} amostras até o mínimo recomendado`
-              : 'Bom! Pode parar ou continuar para mais precisão.'}
-          </p>
-        </div>
-      )}
-
-      {/* Amostras coletadas (pós-gravação sem qualidade ainda) */}
-      {!isRecording && sampleCount > 0 && !quality && feedback !== 'saved' && (
-        <p className="text-sm text-gray-500 text-center">
-          {sampleCount} amostras coletadas
-          {sampleCount < MIN_SAMPLES && (
-            <span className="text-red-500"> (mínimo: {MIN_SAMPLES})</span>
-          )}
-        </p>
-      )}
-
-      {/* Indicador de qualidade */}
-      {quality && !isRecording && feedback !== 'saved' && (() => {
-        const lbl = qualityLabel(quality.coverage)
-        return (
-          <div className={`rounded-xl border p-4 ${bgForCoverage(quality.coverage)}`}>
-            {/* Cobertura */}
-            <div className="flex items-center gap-2 mb-1">
-              <span className="text-base">{lbl.icon}</span>
-              <span className={`text-sm font-bold ${lbl.color}`}>{lbl.text}</span>
-              <span className="text-xs text-gray-400 ml-auto">
-                {Math.round(quality.coverage * 100)}% detectado
-              </span>
-            </div>
-            <p className={`text-xs leading-relaxed ${lbl.color} opacity-90 mb-3`}>{lbl.detail}</p>
-
-            {/* Enquadramento do corpo (Item 2) */}
-            <div className={`flex items-center gap-2 text-xs rounded-lg px-3 py-2 mb-2 ${
-              quality.poseRatio >= POSE_RATIO_MIN ? 'text-gray-600 bg-white/60' : 'text-red-700 bg-red-50 border border-red-200'
-            }`}>
-              <span>🧍</span>
-              <span>
-                Rosto e ombros em <strong>{Math.round(quality.poseRatio * 100)}%</strong> dos quadros
-                {quality.poseRatio < POSE_RATIO_MIN && ` — mínimo ${Math.round(POSE_RATIO_MIN * 100)}%. Enquadre rosto e ombros e regrave.`}
-              </span>
-            </div>
-
-            {/* Lateralidade */}
-            <div className="flex items-center gap-2 text-xs text-gray-600 bg-white/60 rounded-lg px-3 py-2">
-              <span>✋</span>
-              <span>Mão usada nesta gravação: <strong>{handLabel(quality.handUsed)}</strong></span>
-              <span className="text-gray-400 ml-1">— gravar com ambas as mãos aumenta a precisão</span>
-            </div>
-
-            {(quality.coverage < 0.75 || quality.poseRatio < POSE_RATIO_MIN) && (
-              <button
-                onClick={startRecording}
-                disabled={!isHandDetected}
-                className={`mt-3 w-full text-xs font-semibold py-2 rounded-lg border ${lbl.color} border-current opacity-80 hover:opacity-100 transition-opacity disabled:opacity-40`}
-              >
-                ↺ Regravar gesto
-              </button>
+            {/* Contador de repetições (Item 1) */}
+            {trimmedName && !isRecording && (
+              <div className="flex items-center gap-1.5 shrink-0" title={`Repetições de ${trimmedName}`}>
+                <span className="text-xs font-bold text-[#1B3A6B] max-w-[7rem] truncate">{trimmedName}</span>
+                <span className="text-xs text-gray-500">{Math.min(repCount, 99)}/{REP_META}</span>
+                <span className="flex gap-0.5">
+                  {Array.from({ length: REP_META }).map((_, i) => (
+                    <span
+                      key={i}
+                      className={`w-2 h-2 rounded-full ${i < repCount ? 'bg-[#2E75B6]' : 'bg-gray-200'}`}
+                    />
+                  ))}
+                </span>
+              </div>
             )}
           </div>
-        )
-      })()}
 
-      {/* Feedback de salvamento */}
-      {feedback === 'saving' && (
-        <p className="text-sm text-blue-600 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 text-center">
-          Enviando para o servidor...
-        </p>
-      )}
-      {feedback === 'saved' && (
-        <p className="text-sm text-green-600 bg-green-50 border border-green-200 rounded-lg px-3 py-2 text-center">
-          ✓ Repetição salva! Grave mais uma ou escolha outro gesto.
-        </p>
-      )}
-      {feedback === 'sync-error' && (
-        <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-center">
-          ⚠️ Salvo localmente, mas falhou ao enviar ao servidor. Verifique a conexão — tente novamente pela Biblioteca.
-        </p>
-      )}
-      {feedback === 'error' && (
-        <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 text-center">
-          {rejectReason ?? `Mínimo de ${MIN_SAMPLES} quadros necessário.`}
-        </p>
-      )}
+          {isRecording && (
+            <div className="w-full h-1.5 bg-gray-200 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-red-500 transition-all duration-100"
+                style={{ width: `${progress}%` }}
+                role="progressbar"
+                aria-valuenow={sampleCount}
+                aria-valuemax={40}
+              />
+            </div>
+          )}
 
-      {/* Botões */}
-      <div className="flex gap-2">
-        {!isRecording ? (
-          <button
-            onClick={startRecording}
-            disabled={!canRecord}
-            className="flex-1 bg-red-500 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-red-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-          >
-            ● Gravar
-          </button>
-        ) : (
-          <button
-            onClick={stopRecording}
-            className="flex-1 bg-gray-700 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-gray-800 transition-colors"
-          >
-            ■ Parar
-          </button>
-        )}
+          <div className="flex gap-2">
+            {!isRecording ? (
+              <button
+                onClick={startRecording}
+                disabled={!canRecord}
+                className="flex-[3] h-12 bg-red-500 text-white rounded-xl text-base font-semibold hover:bg-red-600 active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed transition"
+              >
+                ● {quality ? 'Gravar de novo' : 'Gravar'}
+              </button>
+            ) : (
+              <button
+                onClick={stopRecording}
+                className="flex-[3] h-12 bg-gray-800 text-white rounded-xl text-base font-semibold hover:bg-gray-900 active:scale-[0.98] transition"
+              >
+                ■ Parar
+              </button>
+            )}
 
-        <button
-          onClick={save}
-          disabled={!canSave}
-          className="flex-1 bg-blue-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-        >
-          Salvar
-        </button>
+            <button
+              onClick={save}
+              disabled={!canSave}
+              className={`flex-[2] h-12 rounded-xl text-base font-semibold active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed transition ${
+                canSave && qualityOk
+                  ? 'bg-[#2E75B6] text-white hover:bg-[#1B3A6B] ring-2 ring-offset-2 ring-[#2E75B6]/40'
+                  : 'bg-[#2E75B6] text-white hover:bg-[#1B3A6B]'
+              }`}
+            >
+              Salvar
+            </button>
+          </div>
+        </div>
       </div>
 
-      {sampleCount >= MAX_SAMPLES && (
-        <p className="text-xs text-gray-400 text-center">
-          Máximo de {MAX_SAMPLES} amostras — pare e salve.
-        </p>
-      )}
-    </div>
+      {/* ── Escolha do gesto + detalhes ─────────────────────────────────────── */}
+      <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-5 flex flex-col gap-4">
+        <h2 className="font-semibold text-gray-800 text-base">Qual gesto você vai gravar?</h2>
+
+        {/* Consentimento (Item 4): bloqueia a gravação até o aceite */}
+        {!hasConsent && (
+          <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex flex-col gap-3">
+            <p className="text-sm font-semibold text-[#1B3A6B]">Antes de gravar, precisamos do seu aceite</p>
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={consentChecked}
+                onChange={e => setConsentChecked(e.target.checked)}
+                className="mt-0.5 w-5 h-5 shrink-0 accent-[#2E75B6]"
+              />
+              <span className="text-sm text-gray-700">
+                {CONSENT_LABEL}{' '}
+                <a href="/termo" target="_blank" rel="noopener noreferrer" className="text-[#2E75B6] underline font-medium">
+                  Ler o termo completo
+                </a>
+              </span>
+            </label>
+            {consentError && <p className="text-xs text-red-600">{consentError}</p>}
+            <button
+              onClick={acceptConsent}
+              disabled={!consentChecked || consentSaving}
+              className="bg-[#2E75B6] text-white rounded-lg py-2.5 text-sm font-semibold hover:bg-[#1B3A6B] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            >
+              {consentSaving ? 'Registrando…' : 'Confirmar e liberar a gravação'}
+            </button>
+          </div>
+        )}
+
+        {/* Seleção rápida */}
+        <div>
+          <div className="flex gap-1 mb-3 bg-gray-100 p-1 rounded-lg">
+            {(['alphabet', 'signs'] as const).map(tab => (
+              <button
+                key={tab}
+                onClick={() => setQuickTab(tab)}
+                className={`flex-1 py-2 text-sm font-semibold rounded-md transition-colors ${
+                  quickTab === tab ? 'bg-white shadow text-[#1B3A6B]' : 'text-gray-500'
+                }`}
+              >
+                {tab === 'alphabet' ? 'Alfabeto' : 'Palavras'}
+              </button>
+            ))}
+          </div>
+
+          {quickTab === 'alphabet' ? (
+            <div className="grid grid-cols-7 sm:grid-cols-9 gap-1.5">
+              {ALPHABET.map(letter => (
+                <button
+                  key={letter}
+                  onClick={() => selectQuick(letter)}
+                  disabled={isRecording}
+                  aria-pressed={name === letter}
+                  className={`h-11 rounded-lg text-base font-bold border transition-colors disabled:opacity-40 ${
+                    name === letter
+                      ? 'bg-[#2E75B6] text-white border-[#2E75B6]'
+                      : 'bg-gray-50 text-gray-700 border-gray-200 hover:border-[#2E75B6] hover:text-[#2E75B6]'
+                  }`}
+                >
+                  {letter}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {COMMON_SIGNS.map(sign => (
+                <button
+                  key={sign}
+                  onClick={() => selectQuick(sign)}
+                  disabled={isRecording}
+                  aria-pressed={name === sign}
+                  className={`h-10 px-3 rounded-lg text-sm font-semibold border transition-colors disabled:opacity-40 ${
+                    name === sign
+                      ? 'bg-[#2E75B6] text-white border-[#2E75B6]'
+                      : 'bg-gray-50 text-gray-700 border-gray-200 hover:border-[#2E75B6] hover:text-[#2E75B6]'
+                  }`}
+                >
+                  {sign}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Nome manual */}
+        <div>
+          <label htmlFor="gesture-name" className="block text-sm font-medium text-gray-700 mb-1.5">
+            Ou digite outro nome
+          </label>
+          <input
+            id="gesture-name"
+            type="text"
+            value={name}
+            onChange={e => setName(e.target.value.toUpperCase())}
+            onKeyDown={e => e.key === 'Enter' && canRecord && startRecording()}
+            placeholder="Ex.: CASA"
+            disabled={isRecording}
+            maxLength={30}
+            enterKeyHint="done"
+            autoCapitalize="characters"
+            // text-base no celular: abaixo de 16px o iPhone dá zoom ao focar o campo
+            className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-50 uppercase placeholder:normal-case"
+            aria-label="Nome do gesto a gravar"
+          />
+        </div>
+
+        {/* Detalhes da qualidade da última gravação */}
+        {quality && !isRecording && feedback !== 'saved' && (() => {
+          const lbl = qualityLabel(quality.coverage)
+          return (
+            <div className={`rounded-xl border p-4 ${bgForCoverage(quality.coverage)}`}>
+              <div className="flex items-center gap-2 mb-1">
+                <span className="text-base">{lbl.icon}</span>
+                <span className={`text-sm font-bold ${lbl.color}`}>{lbl.text}</span>
+                <span className="text-xs text-gray-400 ml-auto">
+                  mão em {Math.round(quality.coverage * 100)}%
+                </span>
+              </div>
+              <p className={`text-xs leading-relaxed ${lbl.color} opacity-90 mb-3`}>{lbl.detail}</p>
+
+              {/* Enquadramento do corpo (Item 2) */}
+              <div className={`flex items-start gap-2 text-xs rounded-lg px-3 py-2 mb-2 ${
+                quality.poseRatio >= POSE_RATIO_MIN ? 'text-gray-600 bg-white/60' : 'text-red-700 bg-red-50 border border-red-200'
+              }`}>
+                <span>🧍</span>
+                <span>
+                  Rosto e ombros em <strong>{Math.round(quality.poseRatio * 100)}%</strong> dos quadros
+                  {quality.poseRatio < POSE_RATIO_MIN && ` — mínimo ${Math.round(POSE_RATIO_MIN * 100)}%. Afaste um pouco o celular e regrave.`}
+                </span>
+              </div>
+
+              {/* Lateralidade */}
+              <div className="flex items-start gap-2 text-xs text-gray-600 bg-white/60 rounded-lg px-3 py-2">
+                <span>✋</span>
+                <span>
+                  Mão usada: <strong>{handLabel(quality.handUsed)}</strong>
+                  <span className="text-gray-400"> — gravar com as duas mãos ajuda o reconhecimento</span>
+                </span>
+              </div>
+            </div>
+          )
+        })()}
+      </div>
+    </>
   )
 }

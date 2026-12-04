@@ -15,6 +15,13 @@ interface CameraFeedProps {
   ) => void
   /** Conteúdo renderizado dentro do container do vídeo (ex: ARDisplay) */
   children?: React.ReactNode
+  /**
+   * Altura máxima do vídeo, em % da altura da tela. No celular a câmera frontal
+   * vem em pé (retrato): sem limite ela ocupa a tela toda e empurra os controles
+   * para fora de vista. A largura acompanha para manter a proporção (e o
+   * desenho dos pontos alinhado ao vídeo).
+   */
+  maxHeightPct?: number
 }
 
 function StatusBadge({
@@ -46,7 +53,7 @@ function StatusBadge({
   )
 }
 
-export function CameraFeed({ onLandmarks, children }: CameraFeedProps) {
+export function CameraFeed({ onLandmarks, children, maxHeightPct = 60 }: CameraFeedProps) {
   const { videoRef, isReady, error, facingMode, toggleCamera, aspectRatio } = useCamera()
   const { landmarks, handedness, isHandDetected, isModelReady, fps, pose } = useHandTracking(videoRef, isReady)
 
@@ -69,7 +76,7 @@ export function CameraFeed({ onLandmarks, children }: CameraFeedProps) {
 
       <div
         className="relative bg-black rounded-2xl overflow-hidden mx-auto w-full"
-        style={{ aspectRatio }}
+        style={{ aspectRatio, width: `min(100%, calc(${maxHeightPct}svh * ${aspectRatio}))` }}
       >
         <video
           ref={videoRef}
@@ -96,19 +103,9 @@ export function CameraFeed({ onLandmarks, children }: CameraFeedProps) {
           </div>
         )}
 
-        <div className="absolute top-3 left-3 flex flex-wrap gap-2">
-          <StatusBadge
-            active={isReady}
-            label={isReady ? 'Câmera ativa' : 'Iniciando câmera…'}
-            color="green"
-          />
-          {isReady && (
-            <StatusBadge
-              active={isModelReady}
-              label={isModelReady ? 'IA pronta' : 'Carregando IA…'}
-              color="blue"
-            />
-          )}
+        <div className="absolute top-2 left-2 right-14 flex flex-wrap gap-1.5">
+          {!isReady && <StatusBadge active={false} label="Iniciando câmera…" color="green" />}
+          {isReady && !isModelReady && <StatusBadge active={false} label="Carregando IA…" color="blue" />}
           {isModelReady && (
             <StatusBadge
               active={isHandDetected}
@@ -126,7 +123,7 @@ export function CameraFeed({ onLandmarks, children }: CameraFeedProps) {
         </div>
 
         {isModelReady && (
-          <div className="absolute top-3 right-3 bg-black/60 text-white/70 text-xs px-2 py-1 rounded-full backdrop-blur-sm font-mono">
+          <div className="absolute top-2 right-2 bg-black/60 text-white/70 text-xs px-2 py-1 rounded-full backdrop-blur-sm font-mono">
             {fps} fps
           </div>
         )}
@@ -155,11 +152,6 @@ export function CameraFeed({ onLandmarks, children }: CameraFeedProps) {
         </button>
       </div>
 
-      {isHandDetected && (
-        <p className="text-center text-sm text-green-600 font-medium">
-          ✋ Mão detectada
-        </p>
-      )}
     </div>
   )
 }

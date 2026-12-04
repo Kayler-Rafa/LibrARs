@@ -251,7 +251,7 @@ export default function InviteRegister() {
               className="mt-0.5 w-5 h-5 shrink-0 accent-[#2E75B6]"
             />
             <span className="text-sm text-gray-700">
-              {CONSENT_LABEL}.{' '}
+              {CONSENT_LABEL}{' '}
               <a
                 href="/termo"
                 target="_blank"
@@ -259,7 +259,7 @@ export default function InviteRegister() {
                 className="text-[#2E75B6] underline font-medium"
                 onClick={e => e.stopPropagation()}
               >
-                Ler o termo
+                Ler o termo completo
               </a>
             </span>
           </label>

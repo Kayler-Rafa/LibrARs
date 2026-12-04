@@ -1,4 +1,4 @@
-import { TERMO_VERSAO } from '@/lib/consent'
+import { TERMO_VERSAO, CONSENT_LABEL } from '@/lib/consent'
 
 /**
  * Termo de Consentimento Livre e Esclarecido (TCLE) da pesquisa.
@@ -91,9 +91,9 @@ export default function Termo() {
 
         <section className="bg-blue-50 border border-blue-100 rounded-xl p-4">
           <p>
-            Ao marcar a caixa <em>“Aceito doar os pontos do meu corpo e das mãos (números, não
-            vídeo) para a pesquisa”</em>, você declara que leu e entendeu este termo e concorda em
-            participar. A data, a hora e a versão do termo aceito ficam registradas.
+            Ao marcar a caixa <em>“{CONSENT_LABEL}”</em>, você declara que leu e entendeu este
+            termo e concorda em participar. A data, a hora e a versão do termo aceito ficam
+            registradas.
           </p>
         </section>
       </div>

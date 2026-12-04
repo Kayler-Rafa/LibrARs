@@ -22,15 +22,16 @@ export default function Train() {
   )
 
   return (
-    <div className="max-w-2xl mx-auto px-4 py-6 flex flex-col gap-6">
+    // pb-40 no celular: espaço para a barra de gravação fixa no rodapé
+    <div className="max-w-2xl mx-auto px-4 pt-4 pb-40 md:py-6 flex flex-col gap-4 md:gap-6">
       <div className="text-center">
-        <h1 className="text-2xl font-bold text-gray-900 mb-1">Treinar Gestos</h1>
-        <p className="text-sm text-gray-500">
+        <h1 className="text-xl md:text-2xl font-bold text-gray-900 md:mb-1">Treinar Gestos</h1>
+        <p className="hidden md:block text-sm text-gray-500">
           Grave gestos de Libras para o classificador aprender
         </p>
       </div>
 
-      <CameraFeed onLandmarks={handleLandmarks} />
+      <CameraFeed onLandmarks={handleLandmarks} maxHeightPct={52} />
 
       <GestureRecorder landmarks={landmarks} isHandDetected={isHandDetected} handedness={handedness} pose={pose} />
 
