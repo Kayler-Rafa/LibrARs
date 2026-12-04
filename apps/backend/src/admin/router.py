@@ -21,7 +21,7 @@ class ResetRequest(BaseModel):
 async def list_users(_: dict = Depends(get_current_admin)):
     users = await db.fetch(
         "SELECT id, email, name, role, is_student, has_disability,"
-        " sexo, faixa_etaria, nivel_surdez, sabe_libras, created_at"
+        " sexo, faixa_etaria, nivel_surdez, sabe_libras, mao_dominante, created_at"
         " FROM users ORDER BY created_at DESC"
     )
     return {
@@ -38,6 +38,7 @@ async def list_users(_: dict = Depends(get_current_admin)):
                 "faixa_etaria": u["faixa_etaria"],
                 "nivel_surdez": u["nivel_surdez"],
                 "sabe_libras": u["sabe_libras"],
+                "mao_dominante": u["mao_dominante"],
                 "created_at": u["created_at"].isoformat() if u["created_at"] else None,
             }
             for u in users
@@ -219,11 +220,12 @@ async def export_raw_data(_: dict = Depends(get_current_admin)):
     rows = await db.fetch("""
         SELECT r.id, r.gesture_name, r.frames, r.body, r.sampled, r.temporal,
                r.hand_ratio, r.pose_ratio, r.source, r.app_version, r.created_at,
+               r.hand2, r.hand2_ratio, r.temporal_hand2, r.dominant_hand,
                u.id          AS user_id,
                u.name        AS user_name,
                u.is_student, u.has_disability,
                u.sexo, u.faixa_etaria, u.nivel_surdez, u.sabe_libras,
-               u.consent_at, u.consent_version
+               u.consent_at, u.consent_version, u.mao_dominante
         FROM gesture_recordings r
         JOIN users u ON u.id = r.user_id
         ORDER BY u.name, r.gesture_name, r.created_at
@@ -241,6 +243,8 @@ async def export_raw_data(_: dict = Depends(get_current_admin)):
             "app_version": r["app_version"],
             "hand_ratio": r["hand_ratio"],
             "pose_ratio": r["pose_ratio"],
+            "hand2_ratio": r["hand2_ratio"],
+            "dominant_hand": r["dominant_hand"],
             "participant": {
                 "id": str(r["user_id"]),
                 "name": r["user_name"],
@@ -252,12 +256,17 @@ async def export_raw_data(_: dict = Depends(get_current_admin)):
                 "sabe_libras": r["sabe_libras"],
                 "consent_at": r["consent_at"].isoformat() if r["consent_at"] else None,
                 "consent_version": r["consent_version"],
+                "mao_dominante": r["mao_dominante"],
             },
             # frames brutos (63 valores da mão por quadro); body = pose+features (item 2) ou null
             "frames": _arr(r["frames"]),
             "frame_count": len(_arr(r["frames"])),
             "body": r["body"] if isinstance(r["body"], list) else None,
             "temporal": _arr(r["temporal"]),
+            # duas mãos: por quadro a 2ª mão (pontos brutos + vetor 69 + corpo) ou null;
+            # hand2 = null na gravação inteira = app anterior às duas mãos
+            "hand2": r["hand2"] if isinstance(r["hand2"], list) else None,
+            "temporal_hand2": r["temporal_hand2"] if isinstance(r["temporal_hand2"], dict) else None,
         }
         for r in rows
     ]

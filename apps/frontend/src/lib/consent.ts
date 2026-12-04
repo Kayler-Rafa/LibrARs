@@ -9,4 +9,4 @@ export const CONSENT_LABEL =
   'do rosto e dos ombros. Nenhuma foto ou vídeo é guardado, só números.'
 
 // Versão do frontend registrada nas gravações e tentativas
-export const APP_VERSION = 'web-item2'
+export const APP_VERSION = 'web-duas-maos'

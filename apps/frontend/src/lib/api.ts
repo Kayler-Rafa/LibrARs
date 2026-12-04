@@ -1,4 +1,4 @@
-import type { BodyFrame } from '@/types'
+import type { BodyFrame, DominantHand, Hand2Entry, Hand2Frame } from '@/types'
 const BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? ''
 
 function token(): string | null {
@@ -34,6 +34,8 @@ export interface User {
   // Consentimento (Item 4): data/hora do aceite e versão do termo; null = não aceitou
   consent_at?: string | null
   consent_version?: string | null
+  // Duas mãos: mão dominante ('direita' | 'esquerda'); null = ainda não informou
+  mao_dominante?: DominantHand | null
 }
 
 export interface ApiGesture {
@@ -132,6 +134,7 @@ export const api = {
         is_student: boolean; has_disability: boolean
         sexo: string; faixa_etaria: string; nivel_surdez: string; sabe_libras: string
         consent: boolean; consent_version: string
+        mao_dominante: DominantHand
       }
     ) =>
       req<AuthResponse>('/api/auth/register-invite', {
@@ -150,6 +153,10 @@ export const api = {
     // Registra o aceite do termo de consentimento (data/hora + versão)
     consent: (version: string) =>
       req<User>('/api/auth/consent', { method: 'POST', body: JSON.stringify({ version }) }),
+
+    // Duas mãos: registra a mão dominante (define a mão principal)
+    dominantHand: (mao_dominante: DominantHand) =>
+      req<User>('/api/auth/dominant-hand', { method: 'POST', body: JSON.stringify({ mao_dominante }) }),
 
     validateInvite: (token: string) =>
       req<{ valid: boolean }>(`/api/auth/validate-invite/${token}`),
@@ -186,12 +193,16 @@ export const api = {
         temporal_vectors?: number[][]
         samples_body?: (number[] | null)[]    // Item 2: corpo de cada amostra (null = sem pose)
         temporal_body?: (number[] | null)[]   // Item 2: corpo temporal de cada vetor temporal
+        samples_hand2?: (Hand2Entry | null)[]  // 2ª mão de cada amostra (null = gravação antiga)
+        temporal_hand2?: (Hand2Entry | null)[] // 2ª mão de cada vetor temporal
       }>>('/api/gestures/dataset'),
 
     // Item 1 — gravações (uma por repetição)
     createRecording: (name: string, data: {
       frames: number[][]
       body?: BodyFrame[] | null     // Item 2: pose + features por quadro (alinhado a frames)
+      hand2?: (Hand2Frame | null)[] | null   // duas mãos: 2ª mão por quadro (null = quadro sem ela)
+      dominant_hand?: DominantHand | null
       hand_ratio: number
       pose_ratio?: number
       source?: 'manual' | 'segmentado'
@@ -202,18 +213,20 @@ export const api = {
         sampled_count: number; frame_count: number; pose_ratio?: number
         sampled: number[][]; temporal: number[]
         sampled_body?: (number[] | null)[]; temporal_body?: number[] | null
+        hand2_ratio?: number | null
+        sampled_hand2?: Hand2Entry[] | null; temporal_hand2?: Hand2Entry | null
       }>(
         `/api/gestures/${encodeURIComponent(name)}/recordings`,
         { method: 'POST', body: JSON.stringify(data) }
       ),
 
     listRecordings: (name: string) =>
-      req<Array<{ id: string; created_at: string; hand_ratio: number; pose_ratio: number; source: string; n_frames: number }>>(
+      req<Array<{ id: string; created_at: string; hand_ratio: number; pose_ratio: number; hand2_ratio?: number | null; source: string; n_frames: number }>>(
         `/api/gestures/${encodeURIComponent(name)}/recordings`
       ),
 
     myRecordings: () =>
-      req<Array<{ id: string; gesture_name: string; created_at: string; hand_ratio: number; pose_ratio: number; source: string; n_frames: number }>>(
+      req<Array<{ id: string; gesture_name: string; created_at: string; hand_ratio: number; pose_ratio: number; hand2_ratio?: number | null; source: string; n_frames: number }>>(
         '/api/gestures/my-recordings'
       ),
 

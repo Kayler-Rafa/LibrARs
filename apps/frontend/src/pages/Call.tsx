@@ -7,7 +7,7 @@ import { useGestureClassifier } from '@/hooks/useGestureClassifier'
 import { useSpeechRecognition } from '@/hooks/useSpeechRecognition'
 import { useAuthStore } from '@/stores/authStore'
 import { useGestureStore } from '@/stores/gestureStore'
-import type { Landmark, PoseData } from '@/types'
+import type { Landmark, PoseData, SecondHand } from '@/types'
 import type { Handedness } from '@/hooks/useHandTracking'
 import { generateId } from '@/lib/utils'
 import { api } from '@/lib/api'
@@ -91,14 +91,18 @@ export default function Call() {
   const [landmarks, setLandmarks] = useState<Landmark[] | null>(null)
   // Item 2: a pose entra no classificador da chamada do mesmo jeito que no Traduzir
   const [pose, setPose] = useState<PoseData | null>(null)
+  // Duas mãos: a 2ª mão (não dominante) também entra no classificador
+  const [secondHand, setSecondHand] = useState<SecondHand | null>(null)
   const handleLandmarks = useCallback(
-    (lms: Landmark[] | null, _detected: boolean, _hand: Handedness | null, ps: PoseData | null) => {
+    (lms: Landmark[] | null, _detected: boolean, _hand: Handedness | null, ps: PoseData | null,
+     second: SecondHand | null) => {
       setLandmarks(lms)
       setPose(ps)
+      setSecondHand(second)
     },
     []
   )
-  const { currentGesture, confidence, isDetecting } = useGestureClassifier(landmarks, pose)
+  const { currentGesture, confidence, isDetecting } = useGestureClassifier(landmarks, pose, secondHand)
 
   // STT — transcreve fala e envia ao par
   const handleFinalSpeech = useCallback((text: string) => {

@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { useCamera } from '@/hooks/useCamera'
 import { useHandTracking } from '@/hooks/useHandTracking'
 import { CanvasOverlay } from './CanvasOverlay'
-import type { Landmark, PoseData } from '@/types'
+import type { Landmark, PoseData, SecondHand } from '@/types'
 import type { Handedness } from '@/hooks/useHandTracking'
 
 interface CameraFeedProps {
@@ -11,7 +11,9 @@ interface CameraFeedProps {
     isHandDetected: boolean,
     handedness: Handedness | null,
     /** Item 2: pose (rosto + ombros) do quadro; null se o rastreador de corpo não está disponível */
-    pose: PoseData | null
+    pose: PoseData | null,
+    /** Duas mãos: a 2ª mão (não dominante); null quando só uma mão aparece */
+    secondHand: SecondHand | null
   ) => void
   /** Conteúdo renderizado dentro do container do vídeo (ex: ARDisplay) */
   children?: React.ReactNode
@@ -55,13 +57,13 @@ function StatusBadge({
 
 export function CameraFeed({ onLandmarks, children, maxHeightPct = 60 }: CameraFeedProps) {
   const { videoRef, isReady, error, facingMode, toggleCamera, aspectRatio } = useCamera()
-  const { landmarks, handedness, isHandDetected, isModelReady, fps, pose } = useHandTracking(videoRef, isReady)
+  const { landmarks, secondHand, handedness, isHandDetected, isModelReady, fps, pose } = useHandTracking(videoRef, isReady)
 
   const mirrored = facingMode === 'user'
 
   useEffect(() => {
-    onLandmarks?.(landmarks, isHandDetected, handedness, pose)
-  }, [landmarks, isHandDetected, handedness, pose, onLandmarks])
+    onLandmarks?.(landmarks, isHandDetected, handedness, pose, secondHand)
+  }, [landmarks, isHandDetected, handedness, pose, secondHand, onLandmarks])
 
   return (
     <div className="w-full max-w-2xl mx-auto flex flex-col gap-3">
@@ -88,7 +90,7 @@ export function CameraFeed({ onLandmarks, children, maxHeightPct = 60 }: CameraF
           aria-label="Feed da câmera"
         />
 
-        <CanvasOverlay landmarks={landmarks} pose={pose} mirrored={mirrored} />
+        <CanvasOverlay landmarks={landmarks} secondHand={secondHand?.landmarks ?? null} pose={pose} mirrored={mirrored} />
 
         {/* Slot para overlays externos (ex: ARDisplay) */}
         {children}
@@ -109,7 +111,7 @@ export function CameraFeed({ onLandmarks, children, maxHeightPct = 60 }: CameraF
           {isModelReady && (
             <StatusBadge
               active={isHandDetected}
-              label={isHandDetected ? 'Mão detectada' : 'Nenhuma mão'}
+              label={!isHandDetected ? 'Nenhuma mão' : secondHand ? 'Duas mãos' : 'Uma mão'}
               color={isHandDetected ? 'green' : 'gray'}
             />
           )}

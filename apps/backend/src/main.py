@@ -160,6 +160,16 @@ async def run_migrations():
         "ALTER TABLE gesture_recordings ADD COLUMN IF NOT EXISTS sampled_body JSONB",
         "ALTER TABLE gesture_recordings ADD COLUMN IF NOT EXISTS temporal_body JSONB",
 
+        # Duas mãos — 2ª mão (não dominante) em colunas próprias, alinhadas a
+        # frames/sampled/temporal. NULL = gravação anterior (2ª mão desconhecida).
+        "ALTER TABLE gesture_recordings ADD COLUMN IF NOT EXISTS hand2 JSONB",
+        "ALTER TABLE gesture_recordings ADD COLUMN IF NOT EXISTS sampled_hand2 JSONB",
+        "ALTER TABLE gesture_recordings ADD COLUMN IF NOT EXISTS temporal_hand2 JSONB",
+        "ALTER TABLE gesture_recordings ADD COLUMN IF NOT EXISTS hand2_ratio REAL",
+        "ALTER TABLE gesture_recordings ADD COLUMN IF NOT EXISTS dominant_hand TEXT",
+        # Mão dominante do participante ('direita' | 'esquerda'): define a mão principal
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS mao_dominante TEXT",
+
         # Item 4 — consentimento (data/hora do aceite e versão do termo)
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS consent_at TIMESTAMPTZ",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS consent_version TEXT",

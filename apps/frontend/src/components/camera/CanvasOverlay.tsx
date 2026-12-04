@@ -5,6 +5,8 @@ import type { Landmark, PoseData } from '@/types'
 
 interface CanvasOverlayProps {
   landmarks: Landmark[] | null
+  /** Duas mãos: a 2ª mão (não dominante), desenhada mais clara e com contorno tracejado */
+  secondHand?: Landmark[] | null
   /** Item 2: pose (rosto + ombros) — orienta o enquadramento */
   pose?: PoseData | null
   mirrored?: boolean
@@ -25,13 +27,17 @@ function drawSkeleton(
   landmarks: Landmark[],
   w: number,
   h: number,
-  mirrored: boolean
+  mirrored: boolean,
+  secondary = false
 ) {
   const px = (x: number) => (mirrored ? 1 - x : x) * w
   const py = (y: number) => y * h
 
   const connections = HAND_CONNECTIONS as ReadonlyArray<[number, number]>
 
+  ctx.save()
+  // 2ª mão: mais transparente e com linhas tracejadas, para distinguir da principal
+  if (secondary) { ctx.globalAlpha = 0.6; ctx.setLineDash([6, 4]) }
   ctx.lineWidth = 2.5
   ctx.strokeStyle = 'rgba(255,255,255,0.65)'
   for (const [a, b] of connections) {
@@ -40,6 +46,7 @@ function drawSkeleton(
     ctx.lineTo(px(landmarks[b].x), py(landmarks[b].y))
     ctx.stroke()
   }
+  ctx.setLineDash([])
 
   for (let i = 0; i < landmarks.length; i++) {
     const x = px(landmarks[i].x)
@@ -52,6 +59,7 @@ function drawSkeleton(
     ctx.lineWidth = 1
     ctx.stroke()
   }
+  ctx.restore()
 }
 
 /**
@@ -114,7 +122,7 @@ function drawPose(
   ctx.restore()
 }
 
-export function CanvasOverlay({ landmarks, pose = null, mirrored = true }: CanvasOverlayProps) {
+export function CanvasOverlay({ landmarks, secondHand = null, pose = null, mirrored = true }: CanvasOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
   useEffect(() => {
@@ -130,10 +138,13 @@ export function CanvasOverlay({ landmarks, pose = null, mirrored = true }: Canva
 
     ctx.clearRect(0, 0, w, h)
     if (pose) drawPose(ctx, pose, w, h, mirrored)   // por baixo da mão
+    if (secondHand && secondHand.length === 21) {
+      drawSkeleton(ctx, secondHand, w, h, mirrored, true)   // por baixo da principal
+    }
     if (landmarks && landmarks.length === 21) {
       drawSkeleton(ctx, landmarks, w, h, mirrored)
     }
-  }, [landmarks, pose, mirrored])
+  }, [landmarks, secondHand, pose, mirrored])
 
   return (
     <canvas

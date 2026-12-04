@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import type { DominantHand } from '@/types'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/authStore'
@@ -21,6 +22,8 @@ export default function InviteRegister() {
   const [faixaEtaria, setFaixaEtaria] = useState('')
   const [nivelSurdez, setNivelSurdez] = useState('')
   const [sabeLibras, setSabeLibras] = useState('')
+  // Duas mãos: a mão dominante vira a mão principal nas gravações
+  const [maoDominante, setMaoDominante] = useState<DominantHand | ''>('')
   const [consent, setConsent] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -39,7 +42,7 @@ export default function InviteRegister() {
       setError('Por favor, responda todas as perguntas do perfil.')
       return
     }
-    if (!sexo || !faixaEtaria || !nivelSurdez || !sabeLibras) {
+    if (!sexo || !faixaEtaria || !nivelSurdez || !sabeLibras || !maoDominante) {
       setError('Por favor, responda todas as perguntas do perfil.')
       return
     }
@@ -55,6 +58,7 @@ export default function InviteRegister() {
         is_student: isStudent, has_disability: hasDisability,
         sexo, faixa_etaria: faixaEtaria, nivel_surdez: nivelSurdez, sabe_libras: sabeLibras,
         consent: true, consent_version: TERMO_VERSAO,
+        mao_dominante: maoDominante as DominantHand,
       })
       setAuth(res.token, res.user)
       loadFromApi().catch(() => null)
@@ -239,6 +243,26 @@ export default function InviteRegister() {
                 <option value="basico">Básico</option>
                 <option value="fluente">Fluente</option>
               </select>
+            </div>
+
+            <div>
+              <p className="text-sm font-medium text-gray-700 mb-2">Com qual mão você mais sinaliza?</p>
+              <div className="flex gap-3">
+                {([['direita', 'Direita (destro)'], ['esquerda', 'Esquerda (canhoto)']] as const).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => setMaoDominante(val)}
+                    className={`flex-1 py-2 rounded-lg border text-sm font-medium transition-colors ${
+                      maoDominante === val
+                        ? 'bg-[#2E75B6] text-white border-[#2E75B6]'
+                        : 'bg-white text-gray-600 border-gray-300 hover:border-[#2E75B6]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 

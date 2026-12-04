@@ -5,11 +5,14 @@ import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/authStore'
 import { TERMO_VERSAO, CONSENT_LABEL } from '@/lib/consent'
 import { buildBodyFrame, POSE_RATIO_MIN } from '@/lib/body'
-import type { Landmark, PoseData, BodyFrame } from '@/types'
+import { buildHand2Frame, HAND2_MIN_PRESENCE } from '@/lib/hands'
+import type { Landmark, PoseData, BodyFrame, Hand2Frame, SecondHand, DominantHand } from '@/types'
 import type { Handedness } from '@/hooks/useHandTracking'
 
 interface GestureRecorderProps {
   landmarks: Landmark[] | null
+  /** Duas mãos: a 2ª mão (não dominante) do quadro; null quando só uma aparece */
+  secondHand?: SecondHand | null
   isHandDetected: boolean
   handedness: Handedness | null
   /** Item 2: pose (rosto + ombros) do quadro; null se o rastreador de corpo não está disponível */
@@ -36,6 +39,7 @@ const COMMON_SIGNS = [
 interface RecordingQuality {
   coverage: number          // 0–1: % do tempo com mão detectada
   poseRatio: number         // 0–1: % dos quadros gravados com rosto e ombros válidos (Item 2)
+  hand2Ratio: number        // 0–1: % dos quadros gravados com a 2ª mão (duas mãos)
   handUsed: Handedness | null
   sampleCount: number
 }
@@ -66,7 +70,9 @@ function handLabel(h: Handedness | null): string {
 
 // ── Componente ────────────────────────────────────────────────────────────────
 
-export function GestureRecorder({ landmarks, isHandDetected, handedness, pose = null }: GestureRecorderProps) {
+export function GestureRecorder({
+  landmarks, secondHand = null, isHandDetected, handedness, pose = null,
+}: GestureRecorderProps) {
   const [name, setName]               = useState('')
   const [isRecording, setIsRecording] = useState(false)
   const [sampleCount, setSampleCount] = useState(0)
@@ -79,6 +85,8 @@ export function GestureRecorder({ landmarks, isHandDetected, handedness, pose = 
   const samplesRef          = useRef<number[][]>([])
   // Item 2: corpo de cada quadro gravado (mesmo índice de samplesRef)
   const bodyRef             = useRef<BodyFrame[]>([])
+  // Duas mãos: 2ª mão de cada quadro gravado (null no quadro em que ela não aparece)
+  const hand2Ref            = useRef<(Hand2Frame | null)[]>([])
   const lastSampleTimeRef   = useRef(0)
   const recordingStartRef   = useRef(0)
   // Quantos intervalos de 100ms esperávamos ter amostra (= janelas em que a mão deveria estar visível)
@@ -107,6 +115,23 @@ export function GestureRecorder({ landmarks, isHandDetected, handedness, pose = 
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token])
+
+  // ── Mão dominante (duas mãos): define qual mão é a principal ────────────────
+  const mainHand = user?.mao_dominante ?? null
+  const [dominantSaving, setDominantSaving] = useState(false)
+  const [dominantError, setDominantError]   = useState<string | null>(null)
+  const chooseDominant = useCallback(async (hand: DominantHand) => {
+    if (!token) return
+    setDominantSaving(true); setDominantError(null)
+    try {
+      const me = await api.auth.dominantHand(hand)
+      setAuth(token, me)
+    } catch {
+      setDominantError('Não foi possível salvar. Verifique a conexão e tente de novo.')
+    } finally {
+      setDominantSaving(false)
+    }
+  }, [token, setAuth])
 
   const acceptConsent = useCallback(async () => {
     if (!token || !consentChecked) return
@@ -152,14 +177,18 @@ export function GestureRecorder({ landmarks, isHandDetected, handedness, pose = 
     const vector = landmarksToVector(normalizeLandmarks(landmarks))
     samplesRef.current.push(vector)
     bodyRef.current.push(buildBodyFrame(landmarks, pose))
+    hand2Ref.current.push(secondHand
+      ? buildHand2Frame(landmarks, secondHand.landmarks, pose, secondHand.width, secondHand.height)
+      : null)
     setSampleCount(samplesRef.current.length)
-    // `pose` chega junto com `landmarks` (mesma renderização); o intervalo de
-    // 100 ms acima impede amostrar duas vezes o mesmo quadro
-  }, [landmarks, pose, isRecording, handedness])
+    // `pose` e `secondHand` chegam junto com `landmarks` (mesma renderização); o
+    // intervalo de 100 ms acima impede amostrar duas vezes o mesmo quadro
+  }, [landmarks, secondHand, pose, isRecording, handedness])
 
   const startRecording = useCallback(() => {
     samplesRef.current       = []
     bodyRef.current          = []
+    hand2Ref.current         = []
     expectedSlotsRef.current = 0
     detectedSlotsRef.current = 0
     handednessCountRef.current = { Left: 0, Right: 0 }
@@ -185,8 +214,10 @@ export function GestureRecorder({ landmarks, isHandDetected, handedness, pose = 
 
     const body = bodyRef.current
     const poseRatio = body.length > 0 ? body.filter(b => b.pose_ok).length / body.length : 0
+    const h2 = hand2Ref.current
+    const hand2Ratio = h2.length > 0 ? h2.filter(h => h !== null).length / h2.length : 0
 
-    setQuality({ coverage, poseRatio, handUsed: dominant, sampleCount: samplesRef.current.length })
+    setQuality({ coverage, poseRatio, hand2Ratio, handUsed: dominant, sampleCount: samplesRef.current.length })
   }, [])
 
   const save = useCallback(async () => {
@@ -219,14 +250,16 @@ export function GestureRecorder({ landmarks, isHandDetected, handedness, pose = 
 
     const captured = [...frames]
     const capturedBody = [...bodyRef.current]
+    const capturedHand2 = [...hand2Ref.current]
     setRejectReason(null)
     samplesRef.current = []
     bodyRef.current = []
+    hand2Ref.current = []
     setSampleCount(0)
     setQuality(null)
     setFeedback('saving')
     try {
-      await addRecording(trimmed, captured, handRatio, capturedBody, poseRatio)
+      await addRecording(trimmed, captured, handRatio, capturedBody, poseRatio, capturedHand2, mainHand)
       setRepCount(c => c + 1)              // conta a repetição
       setFeedback('saved')
       setTimeout(() => setFeedback(null), 2500)
@@ -235,15 +268,17 @@ export function GestureRecorder({ landmarks, isHandDetected, handedness, pose = 
       setFeedback('sync-error')
       setTimeout(() => setFeedback(null), 6000)
     }
-  }, [name, quality, pose, addRecording])
+  }, [name, quality, pose, mainHand, addRecording])
 
   const selectQuick = (label: string) => { if (!isRecording) setName(label) }
 
   const trimmedName = name.trim()
   const progress = Math.min((sampleCount / 40) * 100, 100)
   // Item 4: sem aceite do termo, a gravação fica bloqueada (o servidor também recusa)
-  const canRecord = hasConsent && trimmedName.length > 0 && isHandDetected && !isRecording
-  const canSave   = hasConsent && !isRecording && sampleCount >= MIN_SAMPLES && feedback !== 'saving'
+  // Duas mãos: sem saber a mão dominante não dá para dizer qual é a principal
+  const ready     = hasConsent && !!mainHand
+  const canRecord = ready && trimmedName.length > 0 && isHandDetected && !isRecording
+  const canSave   = ready && !isRecording && sampleCount >= MIN_SAMPLES && feedback !== 'saving'
   const qualityOk = !!quality && quality.coverage >= HAND_RATIO_MIN && quality.poseRatio >= POSE_RATIO_MIN
 
   // ── Linha de status da barra de ações: uma mensagem por vez, a mais importante ──
@@ -267,6 +302,7 @@ export function GestureRecorder({ landmarks, isHandDetected, handedness, pose = 
     if (feedback === 'error') return { tone: 'error', text: rejectReason ?? `Mínimo de ${MIN_SAMPLES} quadros.` }
     if (feedback === 'sync-error') return { tone: 'error', text: '⚠️ Falhou ao enviar ao servidor. Verifique a conexão e salve de novo.' }
     if (!hasConsent) return { tone: 'warn', text: 'Aceite o termo abaixo para liberar a gravação' }
+    if (!mainHand) return { tone: 'warn', text: 'Diga abaixo com qual mão você sinaliza' }
     if (!trimmedName) return { tone: 'neutral', text: 'Escolha um gesto abaixo' }
     if (quality)
       return qualityOk
@@ -398,6 +434,31 @@ export function GestureRecorder({ landmarks, isHandDetected, handedness, pose = 
           </div>
         )}
 
+        {/* Duas mãos: mão dominante (uma vez por participante) */}
+        {hasConsent && !mainHand && (
+          <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex flex-col gap-3">
+            <div>
+              <p className="text-sm font-semibold text-[#1B3A6B]">Com qual mão você mais sinaliza?</p>
+              <p className="text-xs text-gray-600 mt-0.5">
+                É a sua mão principal. Nos sinais com as duas mãos, ela é a que mais se mexe.
+              </p>
+            </div>
+            <div className="flex gap-2">
+              {([['direita', 'Direita', 'destro'], ['esquerda', 'Esquerda', 'canhoto']] as const).map(([value, label, hint]) => (
+                <button
+                  key={value}
+                  onClick={() => chooseDominant(value)}
+                  disabled={dominantSaving}
+                  className="flex-1 h-12 rounded-xl border border-[#2E75B6] bg-white text-[#1B3A6B] font-semibold hover:bg-[#2E75B6] hover:text-white disabled:opacity-40 transition-colors"
+                >
+                  {label} <span className="font-normal text-xs opacity-80">({hint})</span>
+                </button>
+              ))}
+            </div>
+            {dominantError && <p className="text-xs text-red-600">{dominantError}</p>}
+          </div>
+        )}
+
         {/* Seleção rápida */}
         <div>
           <div className="flex gap-1 mb-3 bg-gray-100 p-1 rounded-lg">
@@ -500,12 +561,26 @@ export function GestureRecorder({ landmarks, isHandDetected, handedness, pose = 
                 </span>
               </div>
 
-              {/* Lateralidade */}
+              {/* Uma ou duas mãos */}
               <div className="flex items-start gap-2 text-xs text-gray-600 bg-white/60 rounded-lg px-3 py-2">
-                <span>✋</span>
+                <span>{quality.hand2Ratio >= HAND2_MIN_PRESENCE ? '🙌' : '✋'}</span>
                 <span>
-                  Mão usada: <strong>{handLabel(quality.handUsed)}</strong>
-                  <span className="text-gray-400"> — gravar com as duas mãos ajuda o reconhecimento</span>
+                  {quality.hand2Ratio >= HAND2_MIN_PRESENCE ? (
+                    <>
+                      <strong>Duas mãos</strong> — a segunda apareceu em{' '}
+                      {Math.round(quality.hand2Ratio * 100)}% dos quadros
+                    </>
+                  ) : (
+                    <>
+                      <strong>Uma mão</strong> ({handLabel(quality.handUsed)})
+                      {quality.hand2Ratio > 0 && (
+                        <span className="text-gray-500">
+                          {' '}— a segunda apareceu em só {Math.round(quality.hand2Ratio * 100)}%.
+                          Se o sinal usa as duas mãos, enquadre as duas e regrave.
+                        </span>
+                      )}
+                    </>
+                  )}
                 </span>
               </div>
             </div>

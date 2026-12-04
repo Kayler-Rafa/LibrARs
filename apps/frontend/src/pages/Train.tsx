@@ -2,7 +2,7 @@ import { useState, useCallback } from 'react'
 import { CameraFeed } from '@/components/camera/CameraFeed'
 import { GestureRecorder } from '@/components/gestures/GestureRecorder'
 import { GestureLibrary } from '@/components/gestures/GestureLibrary'
-import type { Landmark, PoseData } from '@/types'
+import type { Landmark, PoseData, SecondHand } from '@/types'
 import type { Handedness } from '@/hooks/useHandTracking'
 
 export default function Train() {
@@ -10,13 +10,16 @@ export default function Train() {
   const [isHandDetected, setIsHandDetected] = useState(false)
   const [handedness, setHandedness]   = useState<Handedness | null>(null)
   const [pose, setPose]               = useState<PoseData | null>(null)
+  const [secondHand, setSecondHand]   = useState<SecondHand | null>(null)
 
   const handleLandmarks = useCallback(
-    (lms: Landmark[] | null, detected: boolean, hnd: Handedness | null, ps: PoseData | null) => {
+    (lms: Landmark[] | null, detected: boolean, hnd: Handedness | null, ps: PoseData | null,
+     second: SecondHand | null) => {
       setLandmarks(lms)
       setIsHandDetected(detected)
       setHandedness(hnd)
       setPose(ps)
+      setSecondHand(second)
     },
     []
   )
@@ -33,7 +36,10 @@ export default function Train() {
 
       <CameraFeed onLandmarks={handleLandmarks} maxHeightPct={52} />
 
-      <GestureRecorder landmarks={landmarks} isHandDetected={isHandDetected} handedness={handedness} pose={pose} />
+      <GestureRecorder
+        landmarks={landmarks} secondHand={secondHand}
+        isHandDetected={isHandDetected} handedness={handedness} pose={pose}
+      />
 
       <GestureLibrary />
     </div>

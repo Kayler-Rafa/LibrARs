@@ -5,12 +5,14 @@ import { EvaluationPanel } from '@/components/evaluation/EvaluationPanel'
 import { useGestureClassifier } from '@/hooks/useGestureClassifier'
 import { useGestureStore } from '@/stores/gestureStore'
 import { Link } from 'react-router-dom'
-import type { Landmark, PoseData } from '@/types'
+import type { Landmark, PoseData, SecondHand } from '@/types'
 import type { Handedness } from '@/hooks/useHandTracking'
 
 export default function Translate() {
   const [landmarks, setLandmarks] = useState<Landmark[] | null>(null)
   const [pose, setPose] = useState<PoseData | null>(null)
+  // Duas mãos: a 2ª mão (não dominante) também entra no classificador
+  const [secondHand, setSecondHand] = useState<SecondHand | null>(null)
   const gestureCount = useGestureStore(s => s.gestures.length + s.collectiveGestures.length)
   const ownGestures = useGestureStore(s => s.gestures)
   const collectiveGestures = useGestureStore(s => s.collectiveGestures)
@@ -23,9 +25,11 @@ export default function Translate() {
   )
 
   const handleLandmarks = useCallback(
-    (lms: Landmark[] | null, _detected: boolean, _hand: Handedness | null, ps: PoseData | null) => {
+    (lms: Landmark[] | null, _detected: boolean, _hand: Handedness | null, ps: PoseData | null,
+     second: SecondHand | null) => {
       setLandmarks(lms)
       setPose(ps)
+      setSecondHand(second)
     },
     []
   )
@@ -33,7 +37,7 @@ export default function Translate() {
   const {
     currentGesture, confidence, isDetecting, history, currentPhrase,
     bodyActive, bodyWeight, poseOkRatio, poseWarning,
-  } = useGestureClassifier(landmarks, pose)
+  } = useGestureClassifier(landmarks, pose, secondHand)
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-6 flex flex-col gap-6">

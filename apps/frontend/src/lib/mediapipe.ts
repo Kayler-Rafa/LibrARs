@@ -23,7 +23,9 @@ export async function getHandsInstance(onResults: ResultsCallback): Promise<void
       (navigator.maxTouchPoints > 1 && window.innerWidth < 1024)
 
     instance.setOptions({
-      maxNumHands: 1,
+      // Duas mãos: a maioria dos sinais de Libras usa as duas. A principal é
+      // escolhida pela mão dominante do participante (lib/hands.ts → assignHands).
+      maxNumHands: 2,
       modelComplexity: isMobile ? 0 : 1,
       minDetectionConfidence: 0.7,
       minTrackingConfidence: 0.5,

@@ -44,19 +44,17 @@ def _mean_body(feats: list[list[float] | None], idx) -> list[float] | None:
     return np.mean(np.array(valid, dtype=np.float32), axis=0).tolist()
 
 
-def sample_with_body(
+def sample_frames(
     frames: list[list[float]],
-    feats: list[list[float] | None],
     n_clusters: int = 20,
     sigma: float = 3.0,
-) -> tuple[list[list[float]], list[list[float] | None]]:
+) -> tuple[list[list[float]], list[list[int]]]:
     """
-    Mesma amostragem de antes (remoção de outliers a 3σ + MiniBatchKMeans sobre a
-    FORMA da mão), mas preservando a correspondência com o corpo:
-      - se nada é comprimido, cada amostra leva as features do seu próprio quadro;
-      - se há compressão, cada centróide leva a média das features dos quadros
-        (com pose válida) que caíram no seu grupo.
-    O agrupamento olha só para a forma, então `sampled` sai idêntico ao do Item 1.
+    Amostragem da FORMA da mão (igual ao Item 1): remoção de outliers a 3σ +
+    MiniBatchKMeans. Devolve também, para cada amostra, os índices dos quadros
+    que ela representa — é assim que corpo e segunda mão acompanham cada amostra.
+      - sem compressão: cada amostra é um quadro ([i]);
+      - com compressão: cada centróide representa os quadros do seu grupo.
     """
     n = len(frames)
     kept = list(range(n))
@@ -70,18 +68,57 @@ def sample_with_body(
         clean = X[mask].tolist()
 
     if len(clean) <= n_clusters:
-        return clean, [feats[i] for i in kept]
+        return clean, [[i] for i in kept]
 
     Xc = np.array(clean, dtype=np.float32)
     kmeans = MiniBatchKMeans(n_clusters=n_clusters, random_state=42, n_init=3)
     kmeans.fit(Xc)
     labels = kmeans.labels_
+    centers = kmeans.cluster_centers_
+    groups = [[kept[j] for j in range(len(kept)) if labels[j] == c] for c in range(n_clusters)]
+    # O MiniBatchKMeans pode deixar centróides sem nenhum quadro (comum com 21–40
+    # quadros). Para o corpo e a 2ª mão não ficarem vazios nessas amostras, o
+    # centróide herda o quadro mais próximo dele. `sampled` não muda.
+    for c, g in enumerate(groups):
+        if not g:
+            j = int(np.argmin(np.linalg.norm(Xc - centers[c], axis=1)))
+            groups[c] = [kept[j]]
+    return centers.tolist(), groups
 
-    sampled_body: list[list[float] | None] = []
-    for c in range(n_clusters):
-        members = [kept[j] for j in range(len(kept)) if labels[j] == c]
-        sampled_body.append(_mean_body(feats, members))
-    return kmeans.cluster_centers_.tolist(), sampled_body
+
+def body_for_groups(
+    feats: list[list[float] | None], groups: list[list[int]]
+) -> list[list[float] | None]:
+    """Corpo de cada amostra: média das features dos quadros do grupo com pose válida."""
+    # grupo de um quadro só: as features do próprio quadro, sem arredondar para float32
+    return [feats[g[0]] if len(g) == 1 else _mean_body(feats, g) for g in groups]
+
+
+def sample_with_body(
+    frames: list[list[float]],
+    feats: list[list[float] | None],
+    n_clusters: int = 20,
+    sigma: float = 3.0,
+) -> tuple[list[list[float]], list[list[float] | None]]:
+    """
+    Mesma amostragem de antes, preservando a correspondência com o corpo.
+    O agrupamento olha só para a forma, então `sampled` sai idêntico ao do Item 1.
+    """
+    sampled, groups = sample_frames(frames, n_clusters, sigma)
+    return sampled, body_for_groups(feats, groups)
+
+
+def four_blocks(X: np.ndarray) -> list[float]:
+    """Média, desvio-padrão, velocidade média e deslocamento (os 4 blocos temporais)."""
+    mean = X.mean(axis=0)
+    std = X.std(axis=0)
+    if len(X) >= 2:
+        velocity = np.diff(X, axis=0).mean(axis=0)
+        displacement = X[-1] - X[0]
+    else:
+        velocity = np.zeros(X.shape[1], dtype=np.float32)
+        displacement = np.zeros(X.shape[1], dtype=np.float32)
+    return np.concatenate([mean, std, velocity, displacement]).tolist()
 
 
 def body_temporal(feats: list[list[float] | None]) -> list[float] | None:
@@ -94,13 +131,4 @@ def body_temporal(feats: list[list[float] | None]) -> list[float] | None:
     if not feats or not valid or len(valid) / len(feats) < MIN_VALID_RATIO:
         return None
 
-    X = np.array(valid, dtype=np.float32)   # (N, 10)
-    mean = X.mean(axis=0)
-    std = X.std(axis=0)
-    if len(valid) >= 2:
-        velocity = np.diff(X, axis=0).mean(axis=0)
-        displacement = X[-1] - X[0]
-    else:
-        velocity = np.zeros(BODY_DIM, dtype=np.float32)
-        displacement = np.zeros(BODY_DIM, dtype=np.float32)
-    return np.concatenate([mean, std, velocity, displacement]).tolist()
+    return four_blocks(np.array(valid, dtype=np.float32))   # (N, 10) → 40

@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { GestureEntry, BodyFrame } from '@/types'
+import type { GestureEntry, BodyFrame, Hand2Frame, DominantHand } from '@/types'
 import { generateId } from '@/lib/utils'
 import { api } from '@/lib/api'
 import { APP_VERSION } from '@/lib/consent'
@@ -13,7 +13,8 @@ interface GestureStore {
   addGesture: (name: string, samples: number[][]) => Promise<GestureEntry>
   addRecording: (
     name: string, frames: number[][], handRatio: number,
-    body?: BodyFrame[] | null, poseRatio?: number
+    body?: BodyFrame[] | null, poseRatio?: number,
+    hand2?: (Hand2Frame | null)[] | null, dominantHand?: DominantHand | null
   ) => Promise<void>
   updateGesture: (id: string, updates: Partial<GestureEntry>) => void
   deleteGesture: (id: string) => Promise<void>
@@ -97,10 +98,13 @@ export const useGestureStore = create<GestureStore>()(
       // devolve sampled+temporal, que guardamos localmente para o classificador
       // reconhecer o gesto imediatamente, sem recarregar a base coletiva.
       // Item 2: `body` leva, por quadro, os pontos da pose e as 10 features de corpo.
-      addRecording: async (name, frames, handRatio, body = null, poseRatio = 0) => {
+      // Duas mãos: `hand2` leva, por quadro, a 2ª mão (ou null quando ela não aparece).
+      addRecording: async (name, frames, handRatio, body = null, poseRatio = 0, hand2 = null, dominantHand = null) => {
         const saved = await api.gestures.createRecording(name, {
           frames,
           body,
+          hand2,
+          dominant_hand: dominantHand,
           hand_ratio: handRatio,
           pose_ratio: poseRatio,
           source: 'manual',
@@ -114,6 +118,8 @@ export const useGestureStore = create<GestureStore>()(
           temporalVectors: saved.temporal ? [saved.temporal] : undefined,
           samplesBody: saved.sampled_body,
           temporalBody: saved.temporal ? [saved.temporal_body ?? null] : undefined,
+          samplesHand2: saved.sampled_hand2 ?? undefined,
+          temporalHand2: saved.temporal ? [saved.temporal_hand2 ?? null] : undefined,
           sampleCount: saved.sampled_count,
           createdAt: saved.created_at || now,
           updatedAt: saved.created_at || now,
@@ -270,6 +276,8 @@ export const useGestureStore = create<GestureStore>()(
           temporalVectors: d.temporal_vectors ?? [],
           samplesBody: d.samples_body,
           temporalBody: d.temporal_body,
+          samplesHand2: d.samples_hand2,
+          temporalHand2: d.temporal_hand2,
           sampleCount: d.samples.length,
           createdAt: now,
           updatedAt: now,

@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, useCallback } from 'react'
 import type { Results } from '@/types/mediapipe'
 import { getHandsInstance, sendFrame, handsReady } from '@/lib/mediapipe'
 import { initPose, poseReady, detectPose } from '@/lib/pose'
-import type { Landmark, PoseData } from '@/types'
+import { assignHands, DEFAULT_DOMINANT } from '@/lib/hands'
+import { useAuthStore } from '@/stores/authStore'
+import type { Landmark, PoseData, SecondHand, DominantHand } from '@/types'
 
 // Item 2: a pose roda a cada 2 quadros processados; o último resultado é reaproveitado
 const POSE_EVERY_N_FRAMES = 2
@@ -10,7 +12,10 @@ const POSE_EVERY_N_FRAMES = 2
 export type Handedness = 'Left' | 'Right'
 
 export interface UseHandTrackingReturn {
+  /** Mão principal (a dominante quando as duas aparecem; a única quando só uma aparece) */
   landmarks: Landmark[] | null
+  /** Segunda mão (não dominante) + tamanho do vídeo; null quando só uma mão aparece */
+  secondHand: SecondHand | null
   handedness: Handedness | null
   isHandDetected: boolean
   isModelReady: boolean
@@ -30,7 +35,13 @@ export function useHandTracking(
   const frameIndexRef = useRef(0)
   const poseRef = useRef<PoseData | null>(null)
 
+  // Mão dominante do perfil (destro → direita). Ref: o callback do MediaPipe é registrado uma vez.
+  const dominant = useAuthStore(s => s.user?.mao_dominante) ?? DEFAULT_DOMINANT
+  const dominantRef = useRef<DominantHand>(dominant)
+  useEffect(() => { dominantRef.current = dominant }, [dominant])
+
   const [landmarks, setLandmarks]     = useState<Landmark[] | null>(null)
+  const [secondHand, setSecondHand]   = useState<SecondHand | null>(null)
   const [handedness, setHandedness]   = useState<Handedness | null>(null)
   const [isHandDetected, setIsHandDetected] = useState(false)
   const [isModelReady, setIsModelReady]     = useState(false)
@@ -44,17 +55,24 @@ export function useHandTracking(
       if (cancelled) return
       processingRef.current = false
 
-      const lms = results.multiHandLandmarks?.[0]
-      if (lms && lms.length > 0) {
-        setLandmarks(lms as Landmark[])
+      const { main, mainLabel, second } = assignHands(
+        (results.multiHandLandmarks ?? []) as Landmark[][],
+        (results.multiHandedness ?? []).map(h => h?.label),
+        dominantRef.current
+      )
+      if (main) {
+        setLandmarks(main)
         setIsHandDetected(true)
-        const label = results.multiHandedness?.[0]?.label
-        setHandedness((label === 'Left' || label === 'Right') ? label : null)
+        setHandedness(mainLabel)
       } else {
         setLandmarks(null)
         setHandedness(null)
         setIsHandDetected(false)
       }
+      const video = videoRef.current
+      setSecondHand(second
+        ? { landmarks: second, width: video?.videoWidth ?? 0, height: video?.videoHeight ?? 0 }
+        : null)
       // Publica a pose junto com a mão (mesma renderização). Se a pose não rodou
       // neste quadro, o objeto é o mesmo e o React não renderiza de novo.
       setPose(poseRef.current)
@@ -81,6 +99,8 @@ export function useHandTracking(
       cancelAnimationFrame(animFrameRef.current)
       // Não fecha o singleton — apenas para o loop deste mount
     }
+    // videoRef é um ref estável
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const detect = useCallback(async () => {
@@ -105,5 +125,5 @@ export function useHandTracking(
     return () => cancelAnimationFrame(animFrameRef.current)
   }, [isVideoReady, isModelReady, detect])
 
-  return { landmarks, handedness, isHandDetected, isModelReady, fps, pose }
+  return { landmarks, secondHand, handedness, isHandDetected, isModelReady, fps, pose }
 }

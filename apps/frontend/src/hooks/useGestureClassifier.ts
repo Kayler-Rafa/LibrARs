@@ -13,7 +13,8 @@ import {
   POSE_WINDOW,
   POSE_WINDOW_MIN_RATIO,
 } from '@/lib/body'
-import type { Landmark, PoseData } from '@/types'
+import { computeHand2Vector, hand2Temporal } from '@/lib/hands'
+import type { Landmark, PoseData, SecondHand } from '@/types'
 
 export interface HistoryEntry {
   gesture: string
@@ -34,6 +35,8 @@ export interface UseGestureClassifierReturn {
   poseOkRatio: number | null
   /** true quando menos de metade dos últimos 30 quadros tem pose válida */
   poseWarning: boolean
+  /** Duas mãos: a biblioteca tem gravações que registram a 2ª mão (presente ou ausente) */
+  hand2Active: boolean
 }
 
 // Confirmação baseada em tempo — agnóstica ao FPS do dispositivo (mobile ~2–10fps, desktop ~30fps)
@@ -48,7 +51,8 @@ const SAMPLE_INTERVAL_MS = 100
 
 export function useGestureClassifier(
   landmarks: Landmark[] | null,
-  pose: PoseData | null = null
+  pose: PoseData | null = null,
+  secondHand: SecondHand | null = null
 ): UseGestureClassifierReturn {
   const ownGestures        = useGestureStore(s => s.gestures)
   const collectiveGestures = useGestureStore(s => s.collectiveGestures)
@@ -65,6 +69,17 @@ export function useGestureClassifier(
     [gestures]
   )
   const bodyWeight = bodyActive ? BODY_WEIGHT : 0
+
+  // Duas mãos: só compara pela 2ª mão se alguma gravação da biblioteca a registrou
+  // (gravações antigas têm null = desconhecido e são comparadas só pela principal)
+  const hand2Active = useMemo(
+    () => gestures.some(g =>
+      g.samplesHand2?.some(h => h !== null) || g.temporalHand2?.some(h => h !== null)),
+    [gestures]
+  )
+  // 2ª mão: buffers paralelos ao de forma (vetor 69 e corpo 10 por amostra; null = sem 2ª mão)
+  const hand2BufferRef     = useRef<(number[] | null)[]>([])
+  const hand2BodyBufferRef = useRef<(number[] | null)[]>([])
 
   // Corpo: buffer paralelo ao de forma + janela dos últimos quadros com/sem pose
   const bodyBufferRef  = useRef<(number[] | null)[]>([])
@@ -106,6 +121,8 @@ export function useGestureClassifier(
     if (!landmarks || landmarks.length !== 21 || gestures.length === 0) {
       frameBufferRef.current    = []
       bodyBufferRef.current     = []
+      hand2BufferRef.current    = []
+      hand2BodyBufferRef.current = []
       candidateRef.current      = null
       lastConfirmedRef.current  = null
       lastConfirmTimeRef.current = 0
@@ -118,6 +135,14 @@ export function useGestureClassifier(
     const now    = performance.now()
     const vector = landmarksToVector(normalizeLandmarks(landmarks))
     const body   = bodyActive ? computeBodyFeatures(landmarks, pose) : null
+    const hand2Vec = hand2Active && secondHand
+      ? computeHand2Vector(landmarks, secondHand.landmarks, secondHand.width, secondHand.height)
+      : null
+    const hand2Body = hand2Vec && bodyActive && secondHand
+      ? computeBodyFeatures(secondHand.landmarks, pose)
+      : null
+    const slide = <T,>(arr: T[], item: T) =>
+      arr.length >= BUFFER_SIZE ? [...arr.slice(1), item] : [...arr, item]
 
     // Amostra o buffer a 100ms para coincidir com a taxa de gravação
     if (now - lastSampleTimeRef.current >= SAMPLE_INTERVAL_MS) {
@@ -126,10 +151,9 @@ export function useGestureClassifier(
       frameBufferRef.current = buf.length >= BUFFER_SIZE
         ? [...buf.slice(1), vector]   // desliza a janela
         : [...buf, vector]
-      const bbuf = bodyBufferRef.current
-      bodyBufferRef.current = bbuf.length >= BUFFER_SIZE
-        ? [...bbuf.slice(1), body]
-        : [...bbuf, body]
+      bodyBufferRef.current      = slide(bodyBufferRef.current, body)
+      hand2BufferRef.current     = slide(hand2BufferRef.current, hand2Vec)
+      hand2BodyBufferRef.current = slide(hand2BodyBufferRef.current, hand2Body)
     }
 
     const buf = frameBufferRef.current
@@ -137,11 +161,16 @@ export function useGestureClassifier(
 
     // Tenta classificação temporal primeiro; cai no estático se não disponível
     // Com corpo: D = √(Dforma² + w·Dcorpo²); sem pose válida num dos lados, só a forma
+    // Duas mãos: a 2ª mão (ou a falta dela) entra na distância — ver classifier.ts
     const opts = { bodyWeight }
+    const hand2Now = hand2Active ? { vec: hand2Vec, body: hand2Body } : null
+    const hand2Window = hand2Active
+      ? hand2Temporal(hand2BufferRef.current, hand2BodyBufferRef.current)
+      : null
     const result = bufferReady
-      ? (temporalKnnClassify(buf, gestures, opts, bodyActive ? bodyTemporal(bodyBufferRef.current) : null)
-          ?? knnClassify(vector, gestures, opts, body))
-      : knnClassify(vector, gestures, opts, body)
+      ? (temporalKnnClassify(buf, gestures, opts, bodyActive ? bodyTemporal(bodyBufferRef.current) : null, hand2Window)
+          ?? knnClassify(vector, gestures, opts, body, hand2Now))
+      : knnClassify(vector, gestures, opts, body, hand2Now)
 
     const usingTemporal = bufferReady && result !== null &&
       gestures.some(g => g.temporalVectors && g.temporalVectors.length > 0)
@@ -187,7 +216,7 @@ export function useGestureClassifier(
         setCurrentGesture(null)
       }, PHRASE_RESET_MS)
     }
-  }, [landmarks, pose, gestures, bodyActive, bodyWeight])
+  }, [landmarks, pose, secondHand, gestures, bodyActive, bodyWeight, hand2Active])
 
   useEffect(() => {
     return () => {
@@ -197,6 +226,6 @@ export function useGestureClassifier(
 
   return {
     currentGesture, confidence, isDetecting, history, currentPhrase,
-    bodyActive, bodyWeight, poseOkRatio, poseWarning,
+    bodyActive, bodyWeight, poseOkRatio, poseWarning, hand2Active,
   }
 }

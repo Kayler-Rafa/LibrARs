@@ -30,6 +30,36 @@ export interface BodyFrame {
   size: [number, number]       // largura e altura do vídeo
 }
 
+// ── Duas mãos ─────────────────────────────────────────────────────────────────
+
+/** Mão dominante do participante — vira a mão principal. */
+export type DominantHand = 'direita' | 'esquerda'
+
+/** A segunda mão (não dominante) num quadro, com o tamanho do vídeo (para as contas em pixels). */
+export interface SecondHand {
+  landmarks: Landmark[]
+  width: number
+  height: number
+}
+
+/**
+ * Segunda mão de uma amostra / vetor temporal. Três estados:
+ *   null (no array)          → desconhecido: gravação anterior às duas mãos
+ *   { vec: null }            → gravação de UMA mão
+ *   { vec: [...], body }     → gravação de DUAS mãos
+ */
+export interface Hand2Entry {
+  vec: number[] | null       // 69 por quadro / 276 temporal
+  body: number[] | null      // 10 por quadro / 40 temporal; null sem pose
+}
+
+/** O que é guardado por quadro em `hand2` (alinhado a `frames`); null no quadro sem 2ª mão. */
+export interface Hand2Frame {
+  landmarks: number[][]      // 21 pontos (x, y, z) brutos do MediaPipe
+  vector: number[]           // 63 forma + 6 posição relativa à mão principal
+  features: number[] | null  // 10 features de corpo da 2ª mão; null sem pose
+}
+
 export interface GestureEntry {
   id: string
   name: string
@@ -37,6 +67,8 @@ export interface GestureEntry {
   temporalVectors?: number[][] // vetores 252-dim por gravação (classificação temporal)
   samplesBody?: (number[] | null)[]   // corpo (10) de cada amostra de `samples`; null = sem pose
   temporalBody?: (number[] | null)[]  // corpo temporal (40) de cada vetor de `temporalVectors`
+  samplesHand2?: (Hand2Entry | null)[]   // 2ª mão de cada amostra de `samples`
+  temporalHand2?: (Hand2Entry | null)[]  // 2ª mão temporal de cada vetor de `temporalVectors`
   sampleCount: number
   createdAt: string
   updatedAt: string
@@ -49,6 +81,7 @@ export interface ClassificationResult {
   confidence: number
   dist: number
   usedBody?: boolean   // o vizinho mais próximo foi comparado com forma + corpo
+  usedHand2?: boolean  // o vizinho mais próximo foi comparado também pela 2ª mão
 }
 
 export interface SpeechState {
