@@ -39,6 +39,21 @@ interface EvaluationPanelProps {
   bodyWeight?: number | null
   /** Fração dos últimos quadros com pose válida (null sem rastreador de corpo) */
   poseOkRatio?: number | null
+  /**
+   * Avisa a tela qual participante está sendo avaliado e qual configuração o
+   * mediador escolheu, para ela trocar a biblioteca pela base SEM as gravações
+   * desse participante. null = modo avaliação fechado.
+   */
+  onSessionChange?: (setup: EvalSetup | null) => void
+  /** Situação da base sem o participante (carregando / pronta / erro) e nº de sinais */
+  library?: { state: 'loading' | 'ready' | 'error'; signs: number } | null
+  /** A biblioteca tem dados de corpo (permite a configuração B) */
+  bodyAvailable?: boolean
+}
+
+export interface EvalSetup {
+  participantId: string
+  config: 'A' | 'B'
 }
 
 function shuffle<T>(items: T[]): T[] {
@@ -53,12 +68,15 @@ function shuffle<T>(items: T[]): T[] {
 export function EvaluationPanel({
   history, confidence, vocabulary,
   config = 'A', bodyWeight = null, poseOkRatio = null,
+  onSessionChange, library = null, bodyAvailable = false,
 }: EvaluationPanelProps) {
   const user = useAuthStore(s => s.user)
   const isAdmin = user?.role === 'admin'
 
   const [phase, setPhase] = useState<Phase>('closed')
-  const [selected, setSelected] = useState<string[]>([])
+  // null = todos os sinais da base (acompanha a base quando ela termina de carregar)
+  const [selectedRaw, setSelected] = useState<string[] | null>(null)
+  const selected = selectedRaw ?? vocabulary
   const [order, setOrder] = useState<string[]>([])
   const [index, setIndex] = useState(0)
   const [sessionId, setSessionId] = useState('')
@@ -72,6 +90,18 @@ export function EvaluationPanel({
   const [participantId, setParticipantId] = useState<string>('')
   const evaluatedId = participantId || user?.id || ''
   const onBehalf = !!user && evaluatedId !== user.id   // admin operando para outra pessoa
+  // Configuração escolhida pelo mediador: A = só forma da mão; B = forma + corpo
+  const [chosenConfig, setChosenConfig] = useState<'A' | 'B'>('B')
+
+  // Enquanto o modo avaliação está aberto, a tela usa a base sem este participante
+  useEffect(() => {
+    onSessionChange?.(phase === 'closed' || !evaluatedId
+      ? null
+      : { participantId: evaluatedId, config: bodyAvailable ? chosenConfig : 'A' })
+  }, [phase, evaluatedId, chosenConfig, bodyAvailable, onSessionChange])
+  // Só os sinais que existem na base de comparação podem ser pedidos
+  const selectedInLibrary = selected.filter(g => vocabulary.includes(g))
+  const libraryReady = !onSessionChange || library?.state === 'ready'
 
   // Refs para ler o estado mais recente dentro de timers/efeitos
   const historyRef = useRef(history); historyRef.current = history
@@ -170,7 +200,7 @@ export function EvaluationPanel({
 
   // ── Ações do mediador ───────────────────────────────────────────────────────
   const openSetup = () => {
-    setSelected(vocabulary)
+    setSelected(null)
     setParticipantId('')
     setPhase('setup')
     if (isAdmin) {
@@ -181,8 +211,8 @@ export function EvaluationPanel({
   }
 
   const startSession = () => {
-    if (selected.length === 0) return
-    setOrder(shuffle(selected))   // ordem sorteada a cada sessão/participante
+    if (selectedInLibrary.length === 0 || !libraryReady) return
+    setOrder(shuffle(selectedInLibrary))   // ordem sorteada a cada sessão/participante
     setIndex(0)
     setResults([])
     setSessionId(generateId())
@@ -203,7 +233,10 @@ export function EvaluationPanel({
   }
 
   const toggleGesture = (g: string) =>
-    setSelected(prev => (prev.includes(g) ? prev.filter(x => x !== g) : [...prev, g]))
+    setSelected(prev => {
+      const cur = prev ?? vocabulary
+      return cur.includes(g) ? cur.filter(x => x !== g) : [...cur, g]
+    })
 
   // ── Render ──────────────────────────────────────────────────────────────────
   if (phase === 'closed') {
@@ -255,13 +288,49 @@ export function EvaluationPanel({
             </div>
           )}
 
+          {/* Configuração do classificador (para comparar A × B) */}
+          <div>
+            <span className="block text-xs font-semibold text-gray-500 mb-1">Configuração</span>
+            <div className="flex gap-2">
+              {([['A', 'A — só a forma da mão'], ['B', 'B — forma + corpo']] as const).map(([value, label]) => (
+                <button
+                  key={value}
+                  onClick={() => setChosenConfig(value)}
+                  disabled={value === 'B' && !bodyAvailable}
+                  className={`flex-1 py-2 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-40 ${
+                    (bodyAvailable ? chosenConfig : 'A') === value
+                      ? 'bg-[#2E75B6] text-white border-[#2E75B6]'
+                      : 'bg-gray-50 text-gray-600 border-gray-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Base de comparação: sem as gravações do participante avaliado */}
+          {library && (
+            <p className={`text-xs rounded-lg px-3 py-2 border ${
+              library.state === 'error' ? 'text-red-700 bg-red-50 border-red-200'
+                : library.state === 'loading' ? 'text-gray-600 bg-gray-50 border-gray-200'
+                : 'text-green-800 bg-green-50 border-green-200'
+            }`}>
+              {library.state === 'loading' && 'Carregando a base de comparação sem as gravações do participante…'}
+              {library.state === 'error' && 'Não foi possível carregar a base sem o participante. Verifique a conexão e reabra o modo avaliação.'}
+              {library.state === 'ready' && (
+                <>✓ Base de comparação: <strong>{library.signs} sinais</strong>, sem as gravações do participante avaliado.</>
+              )}
+            </p>
+          )}
+
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <span className="text-xs font-semibold text-gray-500">
-                Sinais da sessão ({selected.length} de {vocabulary.length})
+                Sinais da sessão ({selectedInLibrary.length} de {vocabulary.length})
               </span>
               <span className="flex gap-3 text-xs">
-                <button onClick={() => setSelected(vocabulary)} className="text-[#2E75B6] underline">todos</button>
+                <button onClick={() => setSelected(null)} className="text-[#2E75B6] underline">todos</button>
                 <button onClick={() => setSelected([])} className="text-[#2E75B6] underline">nenhum</button>
               </span>
             </div>
@@ -290,7 +359,7 @@ export function EvaluationPanel({
 
           <button
             onClick={startSession}
-            disabled={selected.length === 0}
+            disabled={selectedInLibrary.length === 0 || !libraryReady}
             className="bg-[#2E75B6] text-white rounded-xl py-2.5 text-sm font-bold hover:bg-[#1B3A6B] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           >
             Iniciar sessão
@@ -302,7 +371,7 @@ export function EvaluationPanel({
       {(phase === 'prepare' || phase === 'listening') && (
         <>
           <div className="flex items-center justify-between text-xs text-gray-500">
-            <span>Sinal {index + 1} de {order.length}</span>
+            <span>Sinal {index + 1} de {order.length} · configuração {config}</span>
             <span>✓ {hits} · ✗ {errors} · sem resposta {rejected}</span>
           </div>
 

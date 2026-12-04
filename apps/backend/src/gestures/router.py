@@ -1,4 +1,5 @@
 import json
+import uuid
 from fastapi import APIRouter, HTTPException, Depends
 from .. import database as db
 from ..auth.deps import get_current_user
@@ -57,7 +58,10 @@ async def list_gestures(current_user: dict = Depends(get_current_user)):
 
 
 @router.get("/dataset")
-async def collective_dataset(_: dict = Depends(get_current_user)):
+async def collective_dataset(
+    exclude_user: str | None = None,
+    _: dict = Depends(get_current_user),
+):
     """
     Base coletiva: amostras de TODOS os participantes agregadas por nome de gesto.
     Retorna amostras comprimidas (compatibilidade) + vetor temporal de cada gravação
@@ -66,10 +70,20 @@ async def collective_dataset(_: dict = Depends(get_current_user)):
     CAP_PER_NAME = 120
 
     # Item 1: a base coletiva agora vem das gravações (uma por repetição).
+    # Modo avaliação: sem as gravações do participante avaliado (sinalizante fora
+    # do treino, como na linha de base da Seção 6.4)
+    if exclude_user:
+        try:
+            uuid.UUID(exclude_user)
+        except ValueError:
+            raise HTTPException(400, "exclude_user inválido")
     rows = await db.fetch(
         "SELECT gesture_name, sampled, temporal, sampled_body, temporal_body,"
         " sampled_hand2, temporal_hand2"
-        " FROM gesture_recordings ORDER BY created_at DESC"
+        " FROM gesture_recordings"
+        " WHERE ($1::uuid IS NULL OR user_id <> $1::uuid)"
+        " ORDER BY created_at DESC",
+        exclude_user,
     )
 
     agg: dict[str, dict] = {}

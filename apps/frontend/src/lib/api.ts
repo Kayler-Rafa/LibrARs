@@ -186,7 +186,8 @@ export const api = {
     listByUser: (userId: string) =>
       req<ApiGesture[]>(`/api/gestures/user/${userId}`),
 
-    collectiveDataset: () =>
+    // excludeUser: modo avaliação — base sem as gravações do participante avaliado
+    collectiveDataset: (excludeUser?: string) =>
       req<Array<{
         name: string
         samples: number[][]
@@ -195,7 +196,7 @@ export const api = {
         temporal_body?: (number[] | null)[]   // Item 2: corpo temporal de cada vetor temporal
         samples_hand2?: (Hand2Entry | null)[]  // 2ª mão de cada amostra (null = gravação antiga)
         temporal_hand2?: (Hand2Entry | null)[] // 2ª mão de cada vetor temporal
-      }>>('/api/gestures/dataset'),
+      }>>(`/api/gestures/dataset${excludeUser ? `?exclude_user=${encodeURIComponent(excludeUser)}` : ''}`),
 
     // Item 1 — gravações (uma por repetição)
     createRecording: (name: string, data: {

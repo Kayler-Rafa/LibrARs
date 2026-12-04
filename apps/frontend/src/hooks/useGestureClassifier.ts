@@ -14,7 +14,7 @@ import {
   POSE_WINDOW_MIN_RATIO,
 } from '@/lib/body'
 import { computeHand2Vector, hand2Temporal } from '@/lib/hands'
-import type { Landmark, PoseData, SecondHand } from '@/types'
+import type { Landmark, PoseData, SecondHand, GestureEntry } from '@/types'
 
 export interface HistoryEntry {
   gesture: string
@@ -52,21 +52,27 @@ const SAMPLE_INTERVAL_MS = 100
 export function useGestureClassifier(
   landmarks: Landmark[] | null,
   pose: PoseData | null = null,
-  secondHand: SecondHand | null = null
+  secondHand: SecondHand | null = null,
+  /**
+   * Modo avaliação: `gesturesOverride` substitui a biblioteca (base sem o
+   * participante avaliado) e `shapeOnly` força a configuração A (sem corpo).
+   */
+  evalOptions: { gesturesOverride?: GestureEntry[] | null; shapeOnly?: boolean } = {}
 ): UseGestureClassifierReturn {
   const ownGestures        = useGestureStore(s => s.gestures)
   const collectiveGestures = useGestureStore(s => s.collectiveGestures)
+  const { gesturesOverride = null, shapeOnly = false } = evalOptions
 
   const gestures = useMemo(
-    () => [...ownGestures, ...collectiveGestures],
-    [ownGestures, collectiveGestures]
+    () => gesturesOverride ?? [...ownGestures, ...collectiveGestures],
+    [gesturesOverride, ownGestures, collectiveGestures]
   )
 
   // Item 2: o corpo só entra na distância se a biblioteca tiver vetores de corpo
   const bodyActive = useMemo(
-    () => BODY_WEIGHT > 0 && gestures.some(g =>
+    () => !shapeOnly && BODY_WEIGHT > 0 && gestures.some(g =>
       g.samplesBody?.some(b => b !== null) || g.temporalBody?.some(b => b !== null)),
-    [gestures]
+    [gestures, shapeOnly]
   )
   const bodyWeight = bodyActive ? BODY_WEIGHT : 0
 

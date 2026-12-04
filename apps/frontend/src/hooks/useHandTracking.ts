@@ -48,12 +48,21 @@ export function useHandTracking(
   const [fps, setFps] = useState(0)
   const [pose, setPose] = useState<PoseData | null>(null)
 
+  // Página em que a câmera foi aberta. Ao trocar de tela pelo menu, o React Router
+  // muda a URL na hora, mas monta a nova tela como transição (baixa prioridade).
+  // Com a câmera atualizando o estado a cada quadro, a transição nunca terminava:
+  // a URL mudava e a tela não. Por isso, assim que a URL sai desta página, o
+  // rastreador para de publicar e deixa a troca de tela acontecer.
+  const mountPathRef = useRef(window.location.pathname)
+
   useEffect(() => {
     let cancelled = false
+    mountPathRef.current = window.location.pathname
 
     const onResults = (results: Results) => {
       if (cancelled) return
       processingRef.current = false
+      if (window.location.pathname !== mountPathRef.current) return
 
       const { main, mainLabel, second } = assignHands(
         (results.multiHandLandmarks ?? []) as Landmark[][],
@@ -104,6 +113,7 @@ export function useHandTracking(
   }, [])
 
   const detect = useCallback(async () => {
+    if (window.location.pathname !== mountPathRef.current) return   // saiu da página: para o laço (a nova tela abre a câmera de novo)
     const video = videoRef.current
 
     if (video && !processingRef.current && video.readyState >= 2 && handsReady()) {

@@ -1,11 +1,12 @@
-import { useState, useCallback, useMemo } from 'react'
+import { useState, useCallback, useMemo, useEffect } from 'react'
 import { CameraFeed } from '@/components/camera/CameraFeed'
 import { ARDisplay } from '@/components/camera/ARDisplay'
-import { EvaluationPanel } from '@/components/evaluation/EvaluationPanel'
+import { EvaluationPanel, type EvalSetup } from '@/components/evaluation/EvaluationPanel'
 import { useGestureClassifier } from '@/hooks/useGestureClassifier'
-import { useGestureStore } from '@/stores/gestureStore'
+import { useGestureStore, datasetToEntries } from '@/stores/gestureStore'
+import { api } from '@/lib/api'
 import { Link } from 'react-router-dom'
-import type { Landmark, PoseData, SecondHand } from '@/types'
+import type { Landmark, PoseData, SecondHand, GestureEntry } from '@/types'
 import type { Handedness } from '@/hooks/useHandTracking'
 
 export default function Translate() {
@@ -17,11 +18,46 @@ export default function Translate() {
   const ownGestures = useGestureStore(s => s.gestures)
   const collectiveGestures = useGestureStore(s => s.collectiveGestures)
 
+  // ── Modo avaliação: base SEM as gravações do participante avaliado ──────────
+  // (sinalizante fora do treino, como na linha de base). Enquanto carrega, a
+  // biblioteca fica vazia: nunca avalia alguém contra as próprias gravações.
+  const [evalSetup, setEvalSetup] = useState<EvalSetup | null>(null)
+  const [evalLib, setEvalLib] = useState<
+    { forId: string; gestures: GestureEntry[] | null; state: 'ready' | 'error' } | null
+  >(null)
+  const evalId = evalSetup?.participantId ?? null
+  useEffect(() => {
+    if (!evalId) return
+    let cancelled = false
+    api.gestures.collectiveDataset(evalId)
+      .then(d => { if (!cancelled) setEvalLib({ forId: evalId, gestures: datasetToEntries(d), state: 'ready' }) })
+      .catch(() => { if (!cancelled) setEvalLib({ forId: evalId, gestures: null, state: 'error' }) })
+    return () => { cancelled = true }
+  }, [evalId])
+  const libForId = evalId && evalLib?.forId === evalId ? evalLib : null
+  const gesturesOverride = useMemo<GestureEntry[] | null>(
+    () => (evalId ? libForId?.gestures ?? [] : null),
+    [evalId, libForId]
+  )
+  const activeGestures = useMemo(
+    () => gesturesOverride ?? [...ownGestures, ...collectiveGestures],
+    [gesturesOverride, ownGestures, collectiveGestures]
+  )
+  const bodyAvailable = useMemo(
+    () => activeGestures.some(g =>
+      g.samplesBody?.some(b => b !== null) || g.temporalBody?.some(b => b !== null)),
+    [activeGestures]
+  )
+
   // Vocabulário reconhecível (nomes distintos) — usado pelo modo avaliação
   const vocabulary = useMemo(
-    () => Array.from(new Set([...ownGestures, ...collectiveGestures].map(g => g.name)))
+    () => Array.from(new Set(activeGestures.map(g => g.name)))
       .sort((a, b) => a.localeCompare(b)),
-    [ownGestures, collectiveGestures]
+    [activeGestures]
+  )
+  const evalOptions = useMemo(
+    () => ({ gesturesOverride, shapeOnly: evalSetup?.config === 'A' }),
+    [gesturesOverride, evalSetup?.config]
   )
 
   const handleLandmarks = useCallback(
@@ -37,7 +73,7 @@ export default function Translate() {
   const {
     currentGesture, confidence, isDetecting, history, currentPhrase,
     bodyActive, bodyWeight, poseOkRatio, poseWarning,
-  } = useGestureClassifier(landmarks, pose, secondHand)
+  } = useGestureClassifier(landmarks, pose, secondHand, evalOptions)
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-6 flex flex-col gap-6">
@@ -83,6 +119,11 @@ export default function Translate() {
         config={bodyActive ? 'B' : 'A'}
         bodyWeight={bodyActive ? bodyWeight : null}
         poseOkRatio={poseOkRatio}
+        onSessionChange={setEvalSetup}
+        bodyAvailable={bodyAvailable}
+        library={evalId
+          ? { state: libForId?.state ?? 'loading', signs: vocabulary.length }
+          : null}
       />
 
       {/* Modo frase */}

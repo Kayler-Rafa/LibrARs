@@ -29,6 +29,28 @@ interface GestureStore {
     temporal_features?: number[]; sample_count: number; created_at: string; updated_at?: string }[]) => void
 }
 
+/** Converte a resposta de /api/gestures/dataset em entradas do classificador. */
+export function datasetToEntries(
+  data: Awaited<ReturnType<typeof api.gestures.collectiveDataset>>
+): GestureEntry[] {
+  const now = new Date().toISOString()
+  return data.map(d => ({
+    id: `collective-${d.name}`,
+    name: d.name,
+    samples: d.samples,
+    temporalVectors: d.temporal_vectors ?? [],
+    samplesBody: d.samples_body,
+    temporalBody: d.temporal_body,
+    samplesHand2: d.samples_hand2,
+    temporalHand2: d.temporal_hand2,
+    sampleCount: d.samples.length,
+    createdAt: now,
+    updatedAt: now,
+    isPublic: true,
+    syncStatus: 'synced',
+  }))
+}
+
 function isAuthed(): boolean {
   return !!localStorage.getItem('libras-ar-token')
 }
@@ -267,23 +289,7 @@ export const useGestureStore = create<GestureStore>()(
       // tradução reconhecer). Não persiste e não sincroniza de volta.
       loadCollectiveDataset: async () => {
         if (!isAuthed()) return 0
-        const data = await api.gestures.collectiveDataset()
-        const now = new Date().toISOString()
-        const collective: GestureEntry[] = data.map(d => ({
-          id: `collective-${d.name}`,
-          name: d.name,
-          samples: d.samples,
-          temporalVectors: d.temporal_vectors ?? [],
-          samplesBody: d.samples_body,
-          temporalBody: d.temporal_body,
-          samplesHand2: d.samples_hand2,
-          temporalHand2: d.temporal_hand2,
-          sampleCount: d.samples.length,
-          createdAt: now,
-          updatedAt: now,
-          isPublic: true,
-          syncStatus: 'synced',
-        }))
+        const collective = datasetToEntries(await api.gestures.collectiveDataset())
         set({ collectiveGestures: collective })
         return collective.length
       },
