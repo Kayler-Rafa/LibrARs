@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException
+import json
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 from .. import database as db
 from ..auth.deps import get_current_admin
@@ -234,7 +235,7 @@ async def export_raw_data(_: dict = Depends(get_current_admin)):
     def _arr(v):
         return v if isinstance(v, list) else []
 
-    return [
+    data = [
         {
             "recording_id": str(r["id"]),
             "gesture_name": r["gesture_name"],
@@ -270,6 +271,12 @@ async def export_raw_data(_: dict = Depends(get_current_admin)):
         }
         for r in rows
     ]
+    # json.dumps direto: o codificador padrão do FastAPI é lento para dezenas de MB
+    # de listas numéricas e podia estourar o tempo do proxy
+    return Response(
+        content=json.dumps(data, separators=(",", ":"), allow_nan=False),
+        media_type="application/json",
+    )
 
 
 # ── Dados de validação (métricas + feedback cruzados com demografia) ──────────

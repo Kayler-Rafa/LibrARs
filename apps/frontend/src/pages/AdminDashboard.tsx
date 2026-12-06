@@ -19,6 +19,8 @@ export default function AdminDashboard() {
   const [invites, setInvites] = useState<InviteToken[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [exporting, setExporting] = useState(false)
+  const [exportInfo, setExportInfo] = useState('')
   const [selectedUser, setSelectedUser] = useState<AdminUser | null>(null)
   const [showRoleModal, setShowRoleModal] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
@@ -134,21 +136,39 @@ export default function AdminDashboard() {
             <h1 className="text-2xl md:text-3xl font-extrabold text-[#1B3A6B]">Painel do Administrador</h1>
             <p className="text-gray-500 text-sm mt-1">Gerencie participantes e visualize dados da pesquisa</p>
           </div>
-          <button
-            onClick={async () => {
-              try {
-                const data = await api.admin.exportRawDataset()
-                const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
-                const url = URL.createObjectURL(blob)
-                const a = document.createElement('a')
-                a.href = url; a.download = `libras-dataset-${new Date().toISOString().slice(0,10)}.json`
-                a.click(); URL.revokeObjectURL(url)
-              } catch (e) { setError(e instanceof Error ? e.message : 'Erro exportar') }
-            }}
-            className="bg-[#1B3A6B] text-white px-4 py-2.5 rounded-xl text-sm font-bold hover:bg-[#0F2747] transition-colors whitespace-nowrap self-start"
-          >
-            ⬇ Exportar dataset
-          </button>
+          <div className="flex flex-col items-start sm:items-end gap-1 self-start">
+            <button
+              onClick={async () => {
+                setExporting(true); setExportInfo(''); setError('')
+                try {
+                  // Texto cru (sem reformatar): o arquivo pode ter dezenas de MB
+                  const text = await api.admin.exportRawDatasetText()
+                  const count = (text.match(/"recording_id"/g) || []).length
+                  const blob = new Blob([text], { type: 'application/json' })
+                  const url = URL.createObjectURL(blob)
+                  const a = document.createElement('a')
+                  a.href = url
+                  a.download = `libras-dataset-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`
+                  // Safari/iPhone e Firefox só baixam se o link estiver na página,
+                  // e cancelam o download se a URL for revogada na hora
+                  document.body.appendChild(a)
+                  a.click()
+                  a.remove()
+                  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+                  setExportInfo(`✓ ${count} gravações · ${(blob.size / 1024 / 1024).toFixed(1)} MB`)
+                } catch (e) {
+                  setError(`Exportar dataset: ${e instanceof Error ? e.message : 'erro desconhecido'}`)
+                } finally {
+                  setExporting(false)
+                }
+              }}
+              disabled={exporting}
+              className="bg-[#1B3A6B] text-white px-4 py-2.5 rounded-xl text-sm font-bold hover:bg-[#0F2747] disabled:opacity-60 disabled:cursor-wait transition-colors whitespace-nowrap"
+            >
+              {exporting ? 'Exportando… (pode levar alguns segundos)' : '⬇ Exportar dataset'}
+            </button>
+            {exportInfo && <span className="text-xs text-green-700">{exportInfo}</span>}
+          </div>
         </div>
 
         {/* Stats */}

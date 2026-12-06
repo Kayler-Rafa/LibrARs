@@ -269,6 +269,18 @@ export const api = {
       ),
 
     exportRawDataset: () => req<unknown[]>('/api/admin/export/raw'),
+    // Mesmo conteúdo, como texto (sem montar o objeto na memória): para baixar o arquivo
+    exportRawDatasetText: async () => {
+      const t = token()
+      const res = await fetch(`${BASE}/api/admin/export/raw`, {
+        headers: t ? { Authorization: `Bearer ${t}` } : {},
+      })
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({ detail: res.statusText }))
+        throw new Error((body as { detail?: string }).detail ?? `HTTP ${res.status}`)
+      }
+      return res.text()
+    },
 
     resetDatabase: (scope: 'gestures' | 'all') =>
       req<{ ok: boolean; scope: string; gestures_deleted: number; users_deleted: number }>(
